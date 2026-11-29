@@ -312,6 +312,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   String? _error;
   int? _localEp;
   var _localReady = false;
+  var _remoteReady = false;
   var _typeChanged = false;
   final _progress = TextEditingController();
   var _progressEdited = false;
@@ -394,6 +395,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           if (!mounted) return;
           setState(() {
             _remote = remote;
+            _remoteReady = true;
             _fillProgress();
             if (!_typeChanged) {
               _type = remote.type;
@@ -404,6 +406,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           if (!mounted) return;
           setState(() {
             _remote = null;
+            _remoteReady = true;
             _fillProgress();
           });
         }
@@ -426,6 +429,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
       if (!mounted) return;
       setState(() {
         _remote = remote;
+        _remoteReady = true;
         _fillProgress();
         if (!_typeChanged) {
           _type = _defaultType(_subject!, remote);
@@ -695,7 +699,12 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           ],
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: subject == null || _saving || _loading || !_localReady
+            onPressed:
+                subject == null ||
+                    _saving ||
+                    _loading ||
+                    !_localReady ||
+                    !_remoteReady
                 ? null
                 : _save,
             child: _saving
