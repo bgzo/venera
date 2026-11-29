@@ -310,6 +310,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   var _saving = false;
   String? _error;
   var _localEp = 0;
+  var _localEpFromTitle = false;
   var _typeChanged = false;
 
   bool get _isNewLink => widget.subject != null;
@@ -333,13 +334,14 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   }
 
   Future<void> _loadLocalEpisode() async {
-    final ep = await _manager.localEpisodeProgress(
+    final progress = await _manager.localEpisodeProgress(
       widget.comic.id,
       widget.comic.sourceKey,
     );
     if (!mounted) return;
     setState(() {
-      _localEp = ep;
+      _localEp = progress.ep;
+      _localEpFromTitle = progress.fromTitle;
       final subject = _subject;
       if (_isNewLink && subject != null && !_typeChanged) {
         _type = _defaultType(subject, _remote);
@@ -439,27 +441,39 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     try {
       final totalEps = subject.eps > 0 ? subject.eps : (_link?.totalEps ?? 0);
       final local = totalEps > 0 ? min(_localEp, totalEps) : _localEp;
-      final baseEp = max(
-        local,
-        max(_remote?.epStatus ?? 0, _link?.epStatus ?? 0),
-      );
-      if (_link == null) {
+      final link = _link;
+      // A progress stored before chapter titles were parsed is a chapter index
+      // and cannot be compared with the parsed episode number, so it must not
+      // raise the value. Local progress then replaces it on the next sync.
+      final legacy = link != null && !link.epFromTitle;
+      final storedEp = legacy
+          ? 0
+          : max(link?.epStatus ?? 0, _remote?.epStatus ?? 0);
+      final baseEp = max(local, storedEp);
+      final baseFromTitle = baseEp > local || _localEpFromTitle;
+      if (link == null) {
         await _manager.linkAndSync(
           comicId: widget.comic.id,
           sourceKey: widget.comic.sourceKey,
           subject: subject,
           type: _type,
           epStatus: baseEp,
+          epFromTitle: baseFromTitle,
         );
       } else {
-        final refreshed = _link!.copyWith(
+        final refreshed = link.copyWith(
           subjectName: subject.name,
           subjectNameCn: subject.nameCn,
           seriesStatus: subject.seriesStatus,
           totalEps: subject.eps,
           totalVolumes: subject.volumes,
         );
-        await _manager.updateLink(refreshed, type: _type, epStatus: baseEp);
+        await _manager.updateLink(
+          refreshed,
+          type: _type,
+          epStatus: baseEp,
+          epFromTitle: baseFromTitle,
+        );
       }
       if (!mounted) return;
       context.showMessage(message: 'Synced to Bangumi'.tl);

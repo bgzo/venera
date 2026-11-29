@@ -219,6 +219,7 @@ void main() {
         totalVolumes: 0,
         collectionType: type,
         epStatus: epStatus,
+        epFromTitle: true,
         updatedAt: DateTime(2026),
       );
     }
@@ -376,6 +377,21 @@ void main() {
       seriesStatus: BangumiSeriesStatus.ongoing,
     );
 
+    // No total episode count, so progress is sent uncapped.
+    const longSubject = BangumiSubject(
+      id: 5,
+      name: 'Long',
+      nameCn: '',
+      platform: '漫画',
+      eps: 0,
+      volumes: 0,
+      series: true,
+      date: '',
+      cover: '',
+      coverLarge: '',
+      seriesStatus: BangumiSeriesStatus.ongoing,
+    );
+
     setUp(() {
       manager.resetForTest();
       db = sqlite3.openInMemory();
@@ -420,6 +436,23 @@ void main() {
         'ep': ep,
         'page': 1,
         'id': '1',
+        'readEpisode': <String>[],
+        'max_page': 1,
+        'chapter_group': null,
+      });
+    }
+
+    /// History for a comic loaded from a chapter source, not from local files.
+    History sourceHistory(int ep, {String id = '1'}) {
+      return History.fromMap({
+        'type': 'Komiic'.hashCode,
+        'time': 0,
+        'title': 'title',
+        'subtitle': '',
+        'cover': '',
+        'ep': ep,
+        'page': 1,
+        'id': id,
         'readEpisode': <String>[],
         'max_page': 1,
         'chapter_group': null,
@@ -763,6 +796,156 @@ void main() {
       appdata.implicitData['bangumiToken'] = 'other';
       expect(identical(manager.client, first), isFalse);
       expect(created, 2);
+    });
+
+    test('rebases progress that was stored as a chapter index', () async {
+      final saved = await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 103,
+      );
+      expect(saved.epFromTitle, isFalse);
+      manager.chapterLoader = (_) async => ComicChapters({
+        for (var i = 1; i <= 60; i++) '$i': '第$i话',
+        '61': '第72.2话',
+      });
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(61));
+      await pumpEventQueue();
+
+      expect(client.updates.single.epStatus, 72);
+      final latest = manager.linkOf('1', 'Komiic')!;
+      expect(latest.epStatus, 72);
+      expect(latest.epFromTitle, isTrue);
+    });
+
+    test('adds the chapter-title flag to an existing database', () {
+      manager.resetForTest();
+      final oldDb = sqlite3.openInMemory();
+      addTearDown(oldDb.dispose);
+      oldDb.execute('''
+        CREATE TABLE bangumi_links (
+          comic_id TEXT NOT NULL,
+          source_key TEXT NOT NULL,
+          subject_id INTEGER NOT NULL,
+          subject_name TEXT NOT NULL,
+          subject_name_cn TEXT NOT NULL,
+          series_status INTEGER NOT NULL DEFAULT 0,
+          total_eps INTEGER NOT NULL DEFAULT 0,
+          total_volumes INTEGER NOT NULL DEFAULT 0,
+          collection_type INTEGER NOT NULL DEFAULT 1,
+          ep_status INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (comic_id, source_key)
+        );
+      ''');
+      oldDb.execute(
+        'INSERT INTO bangumi_links VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        ['1', 'Komiic', 2, 'Name', '', 1, 10, 0, 3, 103, 0],
+      );
+
+      manager.initForTest(oldDb);
+
+      final link = manager.linkOf('1', 'Komiic')!;
+      expect(link.epStatus, 103);
+      expect(link.epFromTitle, isFalse);
+    });
+
+    test('never sends lower progress for a title-based link', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 80,
+        epFromTitle: true,
+      );
+      manager.chapterLoader = (_) async =>
+          ComicChapters({for (var i = 1; i <= 60; i++) '$i': '第$i话'});
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(60));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+      expect(manager.linkOf('1', 'Komiic')!.epStatus, 80);
+    });
+
+    test('caches chapter lists and merges concurrent loads', () async {
+      HistoryManager().clearHistory();
+      HistoryManager().addHistory(sourceHistory(1));
+      var loads = 0;
+      final gate = Completer<void>();
+      manager.chapterLoader = (_) async {
+        loads++;
+        await gate.future;
+        return ComicChapters({'a': '第42话'});
+      };
+
+      final first = manager.localEpisodeProgress('1', 'Komiic');
+      final second = manager.localEpisodeProgress('1', 'Komiic');
+      gate.complete();
+
+      expect((await first).ep, 42);
+      expect((await second).ep, 42);
+      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 42);
+      expect(loads, 1);
+      HistoryManager().clearHistory();
+    });
+
+    test('retries a failed chapter load instead of reusing it', () async {
+      HistoryManager().clearHistory();
+      HistoryManager().addHistory(sourceHistory(1));
+      BangumiManager.chapterFailureCacheDuration = Duration.zero;
+      var loads = 0;
+      manager.chapterLoader = (_) async {
+        loads++;
+        return loads == 1 ? null : ComicChapters({'a': '第42话'});
+      };
+
+      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 1);
+      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 42);
+      expect(loads, 2);
+      HistoryManager().clearHistory();
+    });
+
+    test('only syncs the history that changed', () async {
+      HistoryManager().clearHistory();
+      HistoryManager().addHistory(sourceHistory(1, id: '7'));
+      HistoryManager().addHistory(sourceHistory(1, id: '8'));
+      for (final id in ['7', '8']) {
+        await manager.linkAndSync(
+          comicId: id,
+          sourceKey: 'Komiic',
+          subject: longSubject,
+          type: BangumiCollectionType.doing,
+          epStatus: 0,
+        );
+      }
+      var loads = 0;
+      manager.chapterLoader = (_) async {
+        loads++;
+        return ComicChapters({'a': '第1话'});
+      };
+
+      manager.historyChangedForTest();
+      await pumpEventQueue();
+      expect(loads, 2);
+
+      manager.expireChapterCacheForTest();
+      manager.historyChangedForTest();
+      await pumpEventQueue();
+      expect(loads, 2);
+
+      manager.expireChapterCacheForTest();
+      HistoryManager().addHistory(sourceHistory(2, id: '8'));
+      manager.historyChangedForTest();
+      await pumpEventQueue();
+      expect(loads, 3);
+      HistoryManager().clearHistory();
     });
   });
 }
