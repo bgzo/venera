@@ -908,7 +908,18 @@ class BangumiManager with ChangeNotifier {
         return;
       }
       if (remote != null && remote.epStatus == ep) {
-        await _save(latest.copyWith(epStatus: ep, updatedAt: DateTime.now()));
+        // Progress matches, but the collection type may still need to advance.
+        if (type != latest.collectionType) {
+          await client.updateCollection(latest.subjectId, type: type);
+          _rememberRemote(latest.subjectId, type, ep);
+        }
+        await _save(
+          latest.copyWith(
+            collectionType: type,
+            epStatus: ep,
+            updatedAt: DateTime.now(),
+          ),
+        );
         _skipNotices.remove(key);
         return;
       }

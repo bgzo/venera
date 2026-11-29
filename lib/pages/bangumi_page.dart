@@ -443,6 +443,17 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     }
   }
 
+  void _retry() {
+    setState(() => _error = null);
+    _loadLocalEpisode();
+    final subject = _subject;
+    if (_isNewLink && subject != null) {
+      _loadRemote(subject.id);
+    } else if (_link != null) {
+      _loadLinked();
+    }
+  }
+
   BangumiCollectionType _defaultType(
     BangumiSubject subject,
     BangumiUserCollection? remote,
@@ -594,6 +605,10 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
             Text(
               _error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            TextButton(
+              onPressed: _loading ? null : _retry,
+              child: Text('Retry'.tl),
             ),
             const SizedBox(height: 8),
           ],

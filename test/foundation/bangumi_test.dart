@@ -616,6 +616,26 @@ void main() {
       expect(client.updates.single.epStatus, 10);
     });
 
+    test('advances the type when progress already matches', () async {
+      await link(type: BangumiCollectionType.doing, epStatus: 9);
+      manager.setRemoteCollectionForTest(
+        2,
+        const BangumiUserCollection(
+          type: BangumiCollectionType.doing,
+          epStatus: 10,
+        ),
+      );
+      await manager.autoSyncForTest(history(12));
+      await pumpEventQueue();
+
+      expect(client.updates.single.type, BangumiCollectionType.done);
+      expect(client.updates.single.epStatus, isNull);
+      expect(
+        manager.linkOf('1', 'local')!.collectionType,
+        BangumiCollectionType.done,
+      );
+    });
+
     test('skips on hold and dropped links', () async {
       for (final type in [
         BangumiCollectionType.onHold,
