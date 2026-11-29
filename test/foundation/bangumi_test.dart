@@ -669,6 +669,19 @@ void main() {
       expect(client.updates.single.epStatus, 0);
     });
 
+    test('caps a new link to the subject length', () async {
+      final saved = await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'local',
+        subject: subject,
+        type: BangumiCollectionType.doing,
+        epStatus: 500,
+      );
+
+      expect(saved.epStatus, 10);
+      expect(client.updates.single.epStatus, 10);
+    });
+
     test('resets progress when switching a link to wish', () async {
       final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
       final updated = await manager.updateLink(

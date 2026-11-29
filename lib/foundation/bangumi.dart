@@ -657,11 +657,14 @@ class BangumiManager with ChangeNotifier {
   }) async {
     _requireInitialized();
     final volumeOnly = subject.eps == 0 && subject.volumes > 0;
-    final targetEp = volumeOnly || type == BangumiCollectionType.wish
+    var targetEp = volumeOnly || type == BangumiCollectionType.wish
         ? 0
         : type == BangumiCollectionType.done && subject.eps > 0
         ? max(epStatus, subject.eps)
         : epStatus;
+    if (subject.eps > 0) {
+      targetEp = min(targetEp, subject.eps);
+    }
     await client.updateCollection(
       subject.id,
       type: type,
