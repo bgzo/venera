@@ -125,7 +125,11 @@ bool _looksLikeDate(String number) => number.split('.').first.length > 3;
   final baseline = legacy && localFromTitle ? 0 : stored;
   return (
     ep: max(localFromTitle ? local : 0, baseline),
-    fromTitle: localFromTitle || (!legacy && baseline > 0),
+    // Keep the stored semantics when the link already has them.
+    fromTitle:
+        localFromTitle ||
+        link?.epFromTitle == true ||
+        (!legacy && baseline > 0),
   );
 }
 

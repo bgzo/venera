@@ -175,6 +175,17 @@ void main() {
       expect(base.fromTitle, isTrue);
     });
 
+    test('keeps title semantics for an empty title-based link', () {
+      final base = manualSyncProgress(
+        local: 0,
+        localFromTitle: false,
+        link: link(epStatus: 0),
+        remoteEp: 0,
+      );
+      expect(base.ep, 0);
+      expect(base.fromTitle, isTrue);
+    });
+
     test('adopts remote progress above a title-based link', () {
       final base = manualSyncProgress(
         local: 72,
