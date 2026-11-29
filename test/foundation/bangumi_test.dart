@@ -164,7 +164,7 @@ void main() {
       expect(base.fromTitle, isTrue);
     });
 
-    test('adopts the remote progress for a new link', () {
+    test('keeps an adopted remote progress rebase-eligible', () {
       final base = manualSyncProgress(
         local: 0,
         localFromTitle: false,
@@ -172,6 +172,28 @@ void main() {
         remoteEp: 40,
       );
       expect(base.ep, 40);
+      expect(base.fromTitle, isFalse);
+    });
+
+    test('does not trust a remote index above the local title', () {
+      final base = manualSyncProgress(
+        local: 72,
+        localFromTitle: true,
+        link: null,
+        remoteEp: 103,
+      );
+      expect(base.ep, 103);
+      expect(base.fromTitle, isFalse);
+    });
+
+    test('trusts a remote baseline within the local title', () {
+      final base = manualSyncProgress(
+        local: 72,
+        localFromTitle: true,
+        link: null,
+        remoteEp: 60,
+      );
+      expect(base.ep, 72);
       expect(base.fromTitle, isTrue);
     });
 
@@ -1019,6 +1041,28 @@ void main() {
       final link = manager.linkOf('1', 'Komiic')!;
       expect(link.epStatus, 103);
       expect(link.epFromTitle, isFalse);
+    });
+
+    test('corrects a remote index adopted by a new link', () async {
+      // manualSyncProgress keeps the remote value but marks the link legacy.
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 103,
+      );
+      manager.chapterLoader = (_) async => ComicChapters({
+        for (var i = 1; i <= 60; i++) '$i': '第$i话',
+        '61': '第72.2话',
+      });
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(61));
+      await pumpEventQueue();
+
+      expect(client.updates.single.epStatus, 72);
+      expect(manager.linkOf('1', 'Komiic')!.epStatus, 72);
     });
 
     test('never sends lower progress for a title-based link', () async {

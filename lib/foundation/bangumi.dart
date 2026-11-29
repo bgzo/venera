@@ -123,13 +123,19 @@ bool _looksLikeDate(String number) => number.split('.').first.length > 3;
   final stored = max(link?.epStatus ?? 0, remoteEp);
   // A stored chapter index is only reused when no title-based value exists.
   final baseline = legacy && localFromTitle ? 0 : stored;
+  // A new link may pick up a chapter index written to Bangumi by an older
+  // version. Keep that baseline rebase-eligible instead of trusting it as an
+  // episode number, so the next title-based sync can correct it.
+  final adoptedFromRemote =
+      link == null && remoteEp > (localFromTitle ? local : 0);
   return (
     ep: max(localFromTitle ? local : 0, baseline),
     // Keep the stored semantics when the link already has them.
     fromTitle:
-        localFromTitle ||
-        link?.epFromTitle == true ||
-        (!legacy && baseline > 0),
+        !adoptedFromRemote &&
+        (localFromTitle ||
+            link?.epFromTitle == true ||
+            (!legacy && baseline > 0)),
   );
 }
 
