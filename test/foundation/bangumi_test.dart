@@ -896,6 +896,22 @@ void main() {
       expect(refreshed.epStatus, saved.epStatus);
     });
 
+    test('does not resurrect a link removed while loading', () async {
+      final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
+      await manager.removeLink(saved);
+
+      await manager.refreshMetadata(saved, subject);
+      await manager.syncFromRemote(
+        saved,
+        const BangumiUserCollection(
+          type: BangumiCollectionType.onHold,
+          epStatus: 2,
+        ),
+      );
+
+      expect(manager.linkOf('1', 'local'), isNull);
+    });
+
     test('localProgress uses the matching history source', () {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(history(1));

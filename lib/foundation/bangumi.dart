@@ -711,7 +711,11 @@ class BangumiManager with ChangeNotifier {
       return link;
     }
     // Progress may have advanced while the subject request was in flight.
-    final current = linkOf(link.comicId, link.sourceKey) ?? link;
+    final current = linkOf(link.comicId, link.sourceKey);
+    if (current == null) {
+      // The link was removed meanwhile; do not write it back.
+      return link;
+    }
     if (current.subjectName == subject.name &&
         current.subjectNameCn == subject.nameCn &&
         current.seriesStatus == subject.seriesStatus &&
@@ -737,6 +741,10 @@ class BangumiManager with ChangeNotifier {
     BangumiUserCollection remote,
   ) async {
     if (!isInitialized) {
+      return link;
+    }
+    if (linkOf(link.comicId, link.sourceKey) == null) {
+      // The link was removed while the remote state was loading.
       return link;
     }
     final updated = reconcileLink(link, remote);
