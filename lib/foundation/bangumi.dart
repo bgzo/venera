@@ -710,6 +710,13 @@ class BangumiManager with ChangeNotifier {
     }
     // Progress may have advanced while the subject request was in flight.
     final current = linkOf(link.comicId, link.sourceKey) ?? link;
+    if (current.subjectName == subject.name &&
+        current.subjectNameCn == subject.nameCn &&
+        current.seriesStatus == subject.seriesStatus &&
+        current.totalEps == subject.eps &&
+        current.totalVolumes == subject.volumes) {
+      return current;
+    }
     final updated = current.copyWith(
       subjectName: subject.name,
       subjectNameCn: subject.nameCn,

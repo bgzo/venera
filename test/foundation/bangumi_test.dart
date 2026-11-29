@@ -881,6 +881,20 @@ void main() {
       },
     );
 
+    test('refreshMetadata skips an unchanged subject', () async {
+      final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
+      var notified = 0;
+      void listener() => notified++;
+      manager.addListener(listener);
+      addTearDown(() => manager.removeListener(listener));
+
+      final refreshed = await manager.refreshMetadata(saved, subject);
+
+      expect(notified, 0);
+      expect(refreshed.totalEps, saved.totalEps);
+      expect(refreshed.epStatus, saved.epStatus);
+    });
+
     test('localProgress uses the matching history source', () {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(history(1));
