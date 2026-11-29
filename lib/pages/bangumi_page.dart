@@ -440,12 +440,17 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     });
     try {
       final totalEps = subject.eps > 0 ? subject.eps : (_link?.totalEps ?? 0);
-      final local = totalEps > 0 ? min(_localEp, totalEps) : _localEp;
       final link = _link;
-      // A progress stored before chapter titles were parsed is a chapter index
-      // and cannot be compared with the parsed episode number, so it must not
-      // raise the value. Local progress then replaces it on the next sync.
+      // A stored value from before chapter titles were parsed is a chapter
+      // index and cannot be compared with the parsed episode number.
       final legacy = link != null && !link.epFromTitle;
+      // A fallback index from a failed source load is not comparable either.
+      final useLocal = legacy || _localEpFromTitle;
+      final local = !useLocal
+          ? 0
+          : totalEps > 0
+          ? min(_localEp, totalEps)
+          : _localEp;
       final storedEp = legacy
           ? 0
           : max(link?.epStatus ?? 0, _remote?.epStatus ?? 0);

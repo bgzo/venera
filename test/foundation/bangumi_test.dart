@@ -888,6 +888,37 @@ void main() {
       expect(manager.linkOf('1', 'Komiic')!.epStatus, 80);
     });
 
+    test('ignores a fallback index against a title-based link', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 72,
+        epFromTitle: true,
+      );
+      manager.chapterLoader = (_) async => null;
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(103));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+      final latest = manager.linkOf('1', 'Komiic')!;
+      expect(latest.epStatus, 72);
+      expect(latest.epFromTitle, isTrue);
+    });
+
+    test('keeps the stored progress for local files', () async {
+      await link(type: BangumiCollectionType.doing, epStatus: 10);
+      client.updates.clear();
+
+      await manager.autoSyncForTest(history(5));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+    });
+
     test('caches chapter lists and merges concurrent loads', () async {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(sourceHistory(1));

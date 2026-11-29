@@ -201,10 +201,11 @@ class BangumiLink {
   /// Last progress synced to Bangumi, not the current local progress.
   final int epStatus;
 
-  /// Whether [epStatus] is an episode number parsed from the chapter title.
+  /// Whether [epStatus] is comparable with Bangumi episode numbers, either
+  /// parsed from a chapter title or taken from the local chapter list.
   ///
-  /// Rows written before chapter titles were parsed hold a chapter-list index,
-  /// which is not comparable with the new progress.
+  /// Rows written before chapter titles were parsed hold a source
+  /// chapter-list index, which is not comparable with the new progress.
   final bool epFromTitle;
 
   final DateTime updatedAt;
@@ -507,6 +508,10 @@ class BangumiManager with ChangeNotifier {
     History history,
     ComicChapters? chapters,
   ) {
+    if (history.type == ComicType.local) {
+      // Local files have no source chapter list, so the index is the episode.
+      return (ep: historyProgress(history), fromTitle: true);
+    }
     final number = episodeNumber(history, chapters);
     return (ep: number ?? historyProgress(history), fromTitle: number != null);
   }
@@ -762,13 +767,22 @@ class BangumiManager with ChangeNotifier {
         latest.collectionType == BangumiCollectionType.dropped) {
       return;
     }
+    // A fallback index from a failed source load is not comparable with a
+    // title-based baseline and must not overwrite it.
+    if (!progress.fromTitle && latest.epFromTitle) {
+      return;
+    }
     final capped = latest.totalEps > 0
         ? min(progress.ep, latest.totalEps)
         : progress.ep;
     // A link synced before chapter titles were parsed stores a chapter index,
     // which is not comparable with the parsed number. The first title-based
     // progress resets that baseline instead of being blocked by it forever.
-    final rebase = progress.fromTitle && !latest.epFromTitle;
+    // Local files kept the same numbering, so their stored value is trusted.
+    final rebase =
+        progress.fromTitle &&
+        !latest.epFromTitle &&
+        history.type != ComicType.local;
     if (capped <= 0 || (!rebase && capped <= latest.epStatus)) {
       return;
     }
@@ -810,7 +824,9 @@ class BangumiManager with ChangeNotifier {
         return;
       }
       final typeChanged = latest.collectionType != link.collectionType;
-      final progressChanged = latest.epStatus != link.epStatus;
+      final progressChanged =
+          latest.epStatus != link.epStatus ||
+          latest.epFromTitle != link.epFromTitle;
       if (typeChanged || progressChanged) {
         // The stale request already wrote the old values. Send the local state
         // again so the remote does not overwrite the manual change when the
@@ -833,7 +849,7 @@ class BangumiManager with ChangeNotifier {
       final updated = link.copyWith(
         collectionType: type,
         epStatus: ep,
-        epFromTitle: fromTitle || latest.epFromTitle,
+        epFromTitle: fromTitle,
         updatedAt: DateTime.now(),
       );
       await _save(updated);
