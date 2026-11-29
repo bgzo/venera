@@ -206,6 +206,15 @@ void main() {
     test('falls back to the history index without a chapter list', () {
       expect(episodeProgress(history(ep: 12), null), 12);
     });
+
+    test('rejects a grouped index past the end of its group', () {
+      final chapters = ComicChapters.grouped({
+        'S1': {'a': '第1话'},
+        'S2': {'b': '第2话'},
+      });
+      expect(episodeNumber(history(ep: 3, group: 1), chapters), isNull);
+      expect(episodeProgress(history(ep: 3, group: 1), chapters), 0);
+    });
   });
 
   group('reconcileLink', () {

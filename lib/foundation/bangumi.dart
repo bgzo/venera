@@ -144,6 +144,9 @@ int? _flatChapterIndex(History history, ComicChapters chapters) {
   if (group < 1 || group > chapters.groupCount) {
     return null;
   }
+  if (history.ep > chapters.getGroupByIndex(group - 1).length) {
+    return null;
+  }
   var index = 0;
   for (var i = 0; i < group - 1; i++) {
     index += chapters.getGroupByIndex(i).length;
