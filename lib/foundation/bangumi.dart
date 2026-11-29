@@ -568,6 +568,10 @@ class BangumiManager with ChangeNotifier {
     final key = _key(history.id, history.sourceKey);
     final cached = _chapterCache[key];
     if (cached != null && !cached.isExpired) {
+      // Move the entry to the end so the comic being read stays cached.
+      _chapterCache
+        ..remove(key)
+        ..[key] = cached;
       return cached.chapters;
     }
     final loading = _chapterLoads[key];

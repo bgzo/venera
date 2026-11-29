@@ -1141,6 +1141,32 @@ void main() {
       HistoryManager().clearHistory();
     });
 
+    test('keeps a repeatedly read comic in the chapter cache', () async {
+      HistoryManager().clearHistory();
+      final ids = [for (var i = 0; i < 33; i++) 'comic$i'];
+      for (final id in ids) {
+        HistoryManager().addHistory(sourceHistory(1, id: id));
+      }
+      final loads = <String, int>{};
+      manager.chapterLoader = (history) async {
+        loads.update(history.id, (value) => value + 1, ifAbsent: () => 1);
+        return ComicChapters({'a': '第1话'});
+      };
+
+      for (final id in ids.take(32)) {
+        await manager.localEpisodeProgress(id, 'Komiic');
+      }
+      // Touch the first comic so it is no longer the oldest entry.
+      await manager.localEpisodeProgress(ids.first, 'Komiic');
+      await manager.localEpisodeProgress(ids.last, 'Komiic');
+      expect(loads[ids.last], 1);
+
+      await manager.localEpisodeProgress(ids.first, 'Komiic');
+      expect(loads[ids.first], 1);
+      await manager.localEpisodeProgress(ids[1], 'Komiic');
+      expect(loads[ids[1]], 2);
+    });
+
     test('retries a failed chapter load instead of reusing it', () async {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(sourceHistory(1));
