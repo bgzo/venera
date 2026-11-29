@@ -108,16 +108,6 @@ int? episodeNumberFromTitle(String title) {
 /// Whether [number] has more digits than a chapter number normally has.
 bool _looksLikeDate(String number) => number.split('.').first.length > 3;
 
-/// Progress to report for [history], taken from the episode number in the
-/// latest read chapter title when [chapters] is available.
-///
-/// Sources number chapters irregularly, so a volume entry is skipped and the
-/// next numbered chapter is used. Falls back to [historyProgress] when no
-/// title yields a number.
-int episodeProgress(History history, ComicChapters? chapters) {
-  return episodeNumber(history, chapters) ?? historyProgress(history);
-}
-
 /// Progress to send when the subject page is saved.
 ///
 /// [local] is already capped to the subject length by the caller.
@@ -563,10 +553,8 @@ class BangumiManager with ChangeNotifier {
       // Local files have no source chapter list, so the index is the episode.
       return (ep: historyProgress(history), fromTitle: true);
     }
-    return (
-      ep: episodeProgress(history, chapters),
-      fromTitle: episodeNumber(history, chapters) != null,
-    );
+    final number = episodeNumber(history, chapters);
+    return (ep: number ?? historyProgress(history), fromTitle: number != null);
   }
 
   Future<ComicChapters?> _loadChapters(History history) async {

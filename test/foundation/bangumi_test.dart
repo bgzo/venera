@@ -10,6 +10,11 @@ import 'package:venera/network/bangumi.dart';
 
 import '../support/app_test_harness.dart';
 
+/// Progress as production reports it: the parsed episode number, else the
+/// chapter-list index.
+int episodeProgress(History history, ComicChapters? chapters) =>
+    episodeNumber(history, chapters) ?? historyProgress(history);
+
 void main() {
   setUpAll(initAppForTest);
   group('seriesStatusFromInfobox', () {
