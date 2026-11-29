@@ -371,7 +371,9 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           if (!mounted) return;
           setState(() {
             _remote = remote;
-            _type = remote.type;
+            if (!_typeChanged) {
+              _type = remote.type;
+            }
             _link = updated;
           });
         } else {
