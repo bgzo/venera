@@ -1163,6 +1163,7 @@ void main() {
       manager.chapterLoader = (_) async => ComicChapters({
         for (var i = 1; i <= 9; i++) '$i': '第$i话',
         '10': '2023.10.1',
+        '11': '第10话',
       });
       client.updates.clear();
 
