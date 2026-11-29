@@ -376,7 +376,6 @@ class BangumiManager with ChangeNotifier {
     _prepareLinksTable();
     _loadLinks();
     HistoryManager().addListener(_onHistoryChanged);
-    _seedHistoryVersions();
     isInitialized = true;
     await reconcileEnabled();
     notifyListeners();
@@ -747,19 +746,6 @@ class BangumiManager with ChangeNotifier {
     );
     _links.remove(_key(link.comicId, link.sourceKey));
     notifyListeners();
-  }
-
-  /// Marks the histories that are already loaded, so the first change does not
-  /// treat all of them as new.
-  void _seedHistoryVersions() {
-    _historyVersions
-      ..clear()
-      ..addEntries(
-        HistoryManager().cachedHistories.values.map(
-          (history) =>
-              MapEntry(_historyVersionKey(history), _historyVersion(history)),
-        ),
-      );
   }
 
   static String _historyVersionKey(History history) =>
