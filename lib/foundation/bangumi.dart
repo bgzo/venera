@@ -189,12 +189,21 @@ int? _flatChapterIndex(History history, ComicChapters chapters) {
   if (group < 1 || group > chapters.groupCount) {
     return null;
   }
-  if (history.ep > chapters.getGroupByIndex(group - 1).length) {
-    return null;
-  }
+  // Iterate group names so the prefix sum stays linear; elementAt on the
+  // grouped map would make it quadratic in the number of groups.
   var index = 0;
-  for (var i = 0; i < group - 1; i++) {
-    index += chapters.getGroupByIndex(i).length;
+  var position = 0;
+  var groupLength = 0;
+  for (final name in chapters.groups) {
+    groupLength = chapters.getGroup(name).length;
+    if (position == group - 1) {
+      break;
+    }
+    index += groupLength;
+    position++;
+  }
+  if (history.ep > groupLength) {
+    return null;
   }
   return index + history.ep - 1;
 }
