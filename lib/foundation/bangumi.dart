@@ -137,14 +137,31 @@ int? episodeNumber(History history, ComicChapters? chapters) {
   if (index == null || index < 0 || index >= titles.length) {
     return null;
   }
-  for (var i = index; i < titles.length; i++) {
-    final number = episodeNumberFromTitle(titles[i]);
+  final current = episodeNumberFromTitle(titles[index]);
+  if (current != null) {
+    return current;
+  }
+  // A volume entry points at the chapters it collects, so look forward. Any
+  // other unnumbered entry (a side story) is safer to under-report: reporting
+  // the next chapter could complete the subject early, while the next read
+  // chapter catches up.
+  final forward = _volumeTitlePattern.hasMatch(titles[index]);
+  for (var i = 1; i < titles.length; i++) {
+    final position = forward ? index + i : index - i;
+    if (position < 0 || position >= titles.length) {
+      break;
+    }
+    final number = episodeNumberFromTitle(titles[position]);
     if (number != null) {
       return number;
     }
   }
-  for (var i = index - 1; i >= 0; i--) {
-    final number = episodeNumberFromTitle(titles[i]);
+  for (var i = 1; i < titles.length; i++) {
+    final position = forward ? index - i : index + i;
+    if (position < 0 || position >= titles.length) {
+      break;
+    }
+    final number = episodeNumberFromTitle(titles[position]);
     if (number != null) {
       return number;
     }

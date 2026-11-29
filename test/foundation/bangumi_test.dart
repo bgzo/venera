@@ -278,6 +278,11 @@ void main() {
       expect(episodeNumber(history(ep: 3, group: 1), chapters), isNull);
       expect(episodeProgress(history(ep: 3, group: 1), chapters), 0);
     });
+
+    test('under-reports an unnumbered side story', () {
+      final chapters = ComicChapters({'a': '第1话', 'b': '番外', 'c': '第2话'});
+      expect(episodeProgress(history(ep: 2), chapters), 1);
+    });
   });
 
   group('reconcileLink', () {
