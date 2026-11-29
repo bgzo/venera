@@ -563,8 +563,10 @@ class BangumiManager with ChangeNotifier {
       // Local files have no source chapter list, so the index is the episode.
       return (ep: historyProgress(history), fromTitle: true);
     }
-    final number = episodeNumber(history, chapters);
-    return (ep: number ?? historyProgress(history), fromTitle: number != null);
+    return (
+      ep: episodeProgress(history, chapters),
+      fromTitle: episodeNumber(history, chapters) != null,
+    );
   }
 
   Future<ComicChapters?> _loadChapters(History history) async {
