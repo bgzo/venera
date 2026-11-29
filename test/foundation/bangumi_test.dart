@@ -506,6 +506,7 @@ void main() {
     tearDown(() {
       manager.resetForTest();
       db.dispose();
+      HistoryManager().clearHistory();
       appdata.settings['bangumiEnabled'] = false;
       appdata.settings['bangumiAutoSync'] = true;
       appdata.implicitData.remove('bangumiToken');
