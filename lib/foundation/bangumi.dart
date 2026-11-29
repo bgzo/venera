@@ -708,7 +708,9 @@ class BangumiManager with ChangeNotifier {
     if (!isInitialized) {
       return link;
     }
-    final updated = link.copyWith(
+    // Progress may have advanced while the subject request was in flight.
+    final current = linkOf(link.comicId, link.sourceKey) ?? link;
+    final updated = current.copyWith(
       subjectName: subject.name,
       subjectNameCn: subject.nameCn,
       seriesStatus: subject.seriesStatus,

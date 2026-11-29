@@ -850,6 +850,26 @@ void main() {
       );
     });
 
+    test(
+      'refreshMetadata keeps progress written after the link was read',
+      () async {
+        final saved = await link(
+          type: BangumiCollectionType.doing,
+          epStatus: 1,
+        );
+        await manager.updateLink(
+          saved,
+          type: BangumiCollectionType.doing,
+          epStatus: 5,
+        );
+
+        final refreshed = await manager.refreshMetadata(saved, subject);
+
+        expect(refreshed.epStatus, 5);
+        expect(manager.linkOf('1', 'local')!.epStatus, 5);
+      },
+    );
+
     test('localProgress uses the matching history source', () {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(history(1));
