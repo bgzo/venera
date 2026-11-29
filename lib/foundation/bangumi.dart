@@ -346,6 +346,7 @@ class BangumiManager with ChangeNotifier {
     _prepareLinksTable();
     _loadLinks();
     HistoryManager().addListener(_onHistoryChanged);
+    _seedHistoryVersions();
     isInitialized = true;
     await reconcileEnabled();
     notifyListeners();
@@ -718,17 +719,35 @@ class BangumiManager with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Marks the histories that are already loaded, so the first change does not
+  /// treat all of them as new.
+  void _seedHistoryVersions() {
+    _historyVersions
+      ..clear()
+      ..addEntries(
+        HistoryManager().cachedHistories.values.map(
+          (history) =>
+              MapEntry(_historyVersionKey(history), _historyVersion(history)),
+        ),
+      );
+  }
+
+  static String _historyVersionKey(History history) =>
+      '${history.type.value}\u0000${history.id}';
+
+  static String _historyVersion(History history) =>
+      '${history.ep}\u0000${history.page}'
+      '\u0000${history.group}\u0000${history.readEpisode.length}';
+
   void _onHistoryChanged() {
     if (!isInitialized || _links.isEmpty) {
       return;
     }
     final seen = <String>{};
     for (final history in HistoryManager().cachedHistories.values.toList()) {
-      final versionKey = '${history.type.value}\u0000${history.id}';
+      final versionKey = _historyVersionKey(history);
       seen.add(versionKey);
-      final version =
-          '${history.ep}\u0000${history.page}'
-          '\u0000${history.group}\u0000${history.readEpisode.length}';
+      final version = _historyVersion(history);
       if (_historyVersions[versionKey] == version) {
         continue;
       }
@@ -754,6 +773,10 @@ class BangumiManager with ChangeNotifier {
 
   Future<void> _autoSync(History history) async {
     if (!isEnabled || appdata.settings['bangumiAutoSync'] != true) {
+      return;
+    }
+    if (historyProgress(history) <= 0) {
+      // Nothing read yet; no need to load the chapter list.
       return;
     }
     final link = _linkOfHistory(history);

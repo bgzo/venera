@@ -982,6 +982,28 @@ void main() {
       expect(client.updates, isEmpty);
     });
 
+    test('does not load chapters before any progress', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 0,
+      );
+      var loads = 0;
+      manager.chapterLoader = (_) async {
+        loads++;
+        return ComicChapters({'a': '第1话'});
+      };
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(0));
+      await pumpEventQueue();
+
+      expect(loads, 0);
+      expect(client.updates, isEmpty);
+    });
+
     test('caches chapter lists and merges concurrent loads', () async {
       HistoryManager().clearHistory();
       HistoryManager().addHistory(sourceHistory(1));
