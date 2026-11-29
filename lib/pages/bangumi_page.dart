@@ -445,6 +445,12 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           ? null
           : _manager.linkOf(widget.comic.id, widget.comic.sourceKey);
       if (!_isNewLink && link == null) {
+        if (!mounted) return;
+        setState(
+          () => _error =
+              'Bangumi storage is unavailable. Restart the app and try again.'
+                  .tl,
+        );
         return;
       }
       final progress = await _manager.localEpisodeProgress(
