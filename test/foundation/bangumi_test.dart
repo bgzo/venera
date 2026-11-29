@@ -229,6 +229,13 @@ void main() {
     test('returns null without a number', () {
       expect(episodeNumberFromTitle('番外'), isNull);
     });
+
+    test('ignores dates and years without a chapter marker', () {
+      expect(episodeNumberFromTitle('2023.10.1'), isNull);
+      expect(episodeNumberFromTitle('2019圣诞番外'), isNull);
+      expect(episodeNumberFromTitle('2023-10-01'), isNull);
+      expect(episodeNumberFromTitle('999'), 999);
+    });
   });
 
   group('episodeProgress', () {
@@ -1007,6 +1014,31 @@ void main() {
 
       expect(loads, 0);
       expect(client.updates, isEmpty);
+    });
+
+    test('does not complete a subject from a dated title', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: subject,
+        type: BangumiCollectionType.doing,
+        epStatus: 9,
+        epFromTitle: true,
+      );
+      manager.chapterLoader = (_) async => ComicChapters({
+        for (var i = 1; i <= 9; i++) '$i': '第$i话',
+        '10': '2023.10.1',
+      });
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(10));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+      expect(
+        manager.linkOf('1', 'Komiic')!.collectionType,
+        BangumiCollectionType.doing,
+      );
     });
 
     test('caches chapter lists and merges concurrent loads', () async {

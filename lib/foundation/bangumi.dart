@@ -79,6 +79,10 @@ final _numberPattern = RegExp(r'\d+(?:\.\d+)?');
 ///
 /// `第N-M话` is read as chapter N part M even when the separator is `至` or
 /// `到`, so the same range written with different punctuation cannot disagree.
+///
+/// Numbers without a chapter marker are rejected when they are too long to be
+/// a chapter, e.g. a date like `2023.10.1`, so a dated title cannot complete a
+/// subject early.
 int? episodeNumberFromTitle(String title) {
   if (_volumeTitlePattern.hasMatch(title)) {
     return null;
@@ -86,14 +90,23 @@ int? episodeNumberFromTitle(String title) {
   // `第1-2话` is chapter 1 part 2, not the range 1 to 2.
   var number = _partTitlePattern.firstMatch(title)?.group(1);
   number ??= _chapterMarkerPattern.firstMatch(title)?.group(1);
-  number ??=
-      _rangePattern.firstMatch(title)?.group(2) ??
-      _numberPattern.firstMatch(title)?.group(0);
+  if (number == null) {
+    final range = _rangePattern.firstMatch(title);
+    final bare = _numberPattern.firstMatch(title)?.group(0);
+    if (range != null && !_looksLikeDate(range.group(1)!)) {
+      number = range.group(2);
+    } else if (bare != null && !_looksLikeDate(bare)) {
+      number = bare;
+    }
+  }
   if (number == null) {
     return null;
   }
   return double.tryParse(number)?.toInt();
 }
+
+/// Whether [number] has more digits than a chapter number normally has.
+bool _looksLikeDate(String number) => number.split('.').first.length > 3;
 
 /// Progress to report for [history], taken from the episode number in the
 /// latest read chapter title when [chapters] is available.
