@@ -448,8 +448,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         if (!mounted) return;
         setState(
           () => _error =
-              'Bangumi storage is unavailable. Restart the app and try again.'
-                  .tl,
+              'This comic is no longer linked to a Bangumi subject.'.tl,
         );
         return;
       }

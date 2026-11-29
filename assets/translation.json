@@ -634,7 +634,8 @@
     "Enable Bangumi sync in Settings > Bangumi": "请先在 设置 > Bangumi 开启同步",
     "Unlink selected": "解除所选关联",
     "Reading a new chapter will switch the status to reading.": "读到新章节后，状态会自动变为在读。",
-    "This entry tracks volumes; automatic chapter progress sync does not apply.": "该条目以册为单位，自动同步不会推进卷进度。"
+    "This entry tracks volumes; automatic chapter progress sync does not apply.": "该条目以册为单位，自动同步不会推进卷进度。",
+    "This comic is no longer linked to a Bangumi subject.": "该漫画已不再关联 Bangumi 条目。"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1271,6 +1272,7 @@
     "Enable Bangumi sync in Settings > Bangumi": "請先在 設定 > Bangumi 開啟同步",
     "Unlink selected": "解除所選關聯",
     "Reading a new chapter will switch the status to reading.": "讀到新章節後，狀態會自動變為在讀。",
-    "This entry tracks volumes; automatic chapter progress sync does not apply.": "該條目以冊為單位，自動同步不會推進卷進度。"
+    "This entry tracks volumes; automatic chapter progress sync does not apply.": "該條目以冊為單位，自動同步不會推進卷進度。",
+    "This comic is no longer linked to a Bangumi subject.": "該漫畫已不再關聯 Bangumi 條目。"
   }
 }
