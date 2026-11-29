@@ -169,6 +169,17 @@ void main() {
       expect(base.ep, 40);
       expect(base.fromTitle, isTrue);
     });
+
+    test('adopts remote progress above a title-based link', () {
+      final base = manualSyncProgress(
+        local: 72,
+        localFromTitle: true,
+        link: link(epStatus: 72),
+        remoteEp: 80,
+      );
+      expect(base.ep, 80);
+      expect(base.fromTitle, isTrue);
+    });
   });
 
   group('historyProgress', () {
