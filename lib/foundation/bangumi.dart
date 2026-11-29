@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/log.dart';
@@ -52,6 +54,90 @@ String bangumiErrorText(Object error) {
 /// recovered without the chapter structure.
 int historyProgress(History history) =>
     history.group == null ? history.ep : history.readEpisode.length;
+
+final _volumeTitlePattern = RegExp(
+  r'\d+(?:\.\d+)?\s*[卷册冊]|[卷册冊]\s*\d+|vol(?:ume)?\.?\s*\d+',
+  caseSensitive: false,
+);
+
+final _partTitlePattern = RegExp(
+  r'第\s*(\d+(?:\.\d+)?)\s*[-~～—–－]\s*\d+(?:\.\d+)?\s*[话話回集章]',
+);
+
+final _chapterMarkerPattern = RegExp(r'第?\s*(\d+(?:\.\d+)?)\s*[话話回集章]');
+
+final _rangePattern = RegExp(r'(\d+(?:\.\d+)?)\s*[-~～—–－至到]\s*(\d+(?:\.\d+)?)');
+
+final _numberPattern = RegExp(r'\d+(?:\.\d+)?');
+
+/// Episode number encoded in a chapter title, or null for volume entries and
+/// titles without a number.
+///
+/// `81.3` -> 81, `01-06` -> 6, `第1-2话` -> 1, `第123话` -> 123,
+/// `第12卷` -> null.
+int? episodeNumberFromTitle(String title) {
+  if (_volumeTitlePattern.hasMatch(title)) {
+    return null;
+  }
+  // `第1-2话` is chapter 1 part 2, not the range 1 to 2.
+  var number = _partTitlePattern.firstMatch(title)?.group(1);
+  number ??= _chapterMarkerPattern.firstMatch(title)?.group(1);
+  number ??=
+      _rangePattern.firstMatch(title)?.group(2) ??
+      _numberPattern.firstMatch(title)?.group(0);
+  if (number == null) {
+    return null;
+  }
+  return double.tryParse(number)?.toInt();
+}
+
+/// Progress to report for [history], taken from the episode number in the
+/// latest read chapter title when [chapters] is available.
+///
+/// Sources number chapters irregularly, so a volume entry is skipped and the
+/// next numbered chapter is used. Falls back to [historyProgress] when no
+/// title yields a number.
+int episodeProgress(History history, ComicChapters? chapters) {
+  if (chapters != null) {
+    final titles = chapters.titles.toList();
+    final index = _flatChapterIndex(history, chapters);
+    if (index != null && index >= 0 && index < titles.length) {
+      for (var i = index; i < titles.length; i++) {
+        final number = episodeNumberFromTitle(titles[i]);
+        if (number != null) {
+          return number;
+        }
+      }
+      for (var i = index - 1; i >= 0; i--) {
+        final number = episodeNumberFromTitle(titles[i]);
+        if (number != null) {
+          return number;
+        }
+      }
+    }
+  }
+  return historyProgress(history);
+}
+
+/// 0-based position of the current chapter in [chapters], or null when the
+/// history does not fit the chapter structure.
+int? _flatChapterIndex(History history, ComicChapters chapters) {
+  if (history.ep < 1) {
+    return null;
+  }
+  final group = history.group;
+  if (group == null) {
+    return history.ep - 1;
+  }
+  if (group < 1 || group > chapters.groupCount) {
+    return null;
+  }
+  var index = 0;
+  for (var i = 0; i < group - 1; i++) {
+    index += chapters.getGroupByIndex(i).length;
+  }
+  return index + history.ep - 1;
+}
 
 /// Returns [link] with the remote collection state, or null when the local
 /// copy already matches. The remote collection is the source of truth when
@@ -163,6 +249,14 @@ class BangumiManager with ChangeNotifier {
 
   final _syncing = <String>{};
 
+  /// Chapter lists parsed from sources, kept briefly because reading progress
+  /// is written on every chapter and page turn.
+  final _chapterCache = <String, _CachedChapters>{};
+
+  final _chapterLoads = <String, Future<ComicChapters?>>{};
+
+  static const _chapterCacheDuration = Duration(minutes: 5);
+
   /// Called after an automatic progress sync succeeds. The UI uses this for
   /// the optional sync reminder.
   void Function(BangumiLink link, int ep)? onAutoSynced;
@@ -201,6 +295,8 @@ class BangumiManager with ChangeNotifier {
     HistoryManager().removeListener(_onHistoryChanged);
     _links.clear();
     _syncing.clear();
+    _chapterCache.clear();
+    _chapterLoads.clear();
     _db.dispose();
   }
 
@@ -215,6 +311,8 @@ class BangumiManager with ChangeNotifier {
   void resetForTest() {
     _links.clear();
     _syncing.clear();
+    _chapterCache.clear();
+    _chapterLoads.clear();
     isInitialized = false;
     clientFactory = BangumiClient.new;
     _client = null;
@@ -224,7 +322,7 @@ class BangumiManager with ChangeNotifier {
   }
 
   @visibleForTesting
-  void autoSyncForTest(History history) => _autoSync(history);
+  Future<void> autoSyncForTest(History history) => _autoSync(history);
 
   String get token =>
       ((appdata.implicitData['bangumiToken'] as String?) ?? '').trim();
@@ -308,10 +406,67 @@ class BangumiManager with ChangeNotifier {
     return links;
   }
 
-  /// Number of chapters marked as read in the local history.
+  /// Chapter index from the local history, without loading the source.
   int localProgress(String comicId, String sourceKey) {
     final history = HistoryManager().find(comicId, _comicType(sourceKey));
     return history == null ? 0 : historyProgress(history);
+  }
+
+  /// Episode number from the latest read chapter title in the source.
+  Future<int> localEpisodeProgress(String comicId, String sourceKey) async {
+    final history = HistoryManager().find(comicId, _comicType(sourceKey));
+    if (history == null) {
+      return 0;
+    }
+    return _episodeProgress(history);
+  }
+
+  Future<int> _episodeProgress(History history) async {
+    final chapters = await _loadChapters(history);
+    return episodeProgress(history, chapters);
+  }
+
+  Future<ComicChapters?> _loadChapters(History history) async {
+    if (history.type == ComicType.local) {
+      return null;
+    }
+    final key = _key(history.id, history.sourceKey);
+    final cached = _chapterCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.time) < _chapterCacheDuration) {
+      return cached.chapters;
+    }
+    final loading = _chapterLoads[key];
+    if (loading != null) {
+      return loading;
+    }
+    final future = _fetchChapters(history, key);
+    _chapterLoads[key] = future;
+    try {
+      return await future;
+    } finally {
+      _chapterLoads.remove(key);
+    }
+  }
+
+  Future<ComicChapters?> _fetchChapters(History history, String key) async {
+    ComicChapters? chapters;
+    final loadComicInfo = ComicSource.find(history.sourceKey)?.loadComicInfo;
+    if (loadComicInfo != null) {
+      try {
+        final res = await loadComicInfo(history.id);
+        if (!res.error) {
+          chapters = res.data.chapters;
+        }
+      } catch (e, s) {
+        Log.warning(
+          'Bangumi',
+          'Failed to load chapters for ${history.id}: $e\n$s',
+        );
+      }
+    }
+    _chapterCache[key] = _CachedChapters(chapters);
+    return chapters;
   }
 
   Future<BangumiLink> linkAndSync({
@@ -429,11 +584,11 @@ class BangumiManager with ChangeNotifier {
       return;
     }
     for (final history in HistoryManager().cachedHistories.values.toList()) {
-      _autoSync(history);
+      unawaited(_autoSync(history));
     }
   }
 
-  void _autoSync(History history) {
+  Future<void> _autoSync(History history) async {
     if (!isEnabled || appdata.settings['bangumiAutoSync'] != true) {
       return;
     }
@@ -449,17 +604,38 @@ class BangumiManager with ChangeNotifier {
         link.collectionType == BangumiCollectionType.dropped) {
       return;
     }
-    final progress = historyProgress(history);
-    final capped = link.totalEps > 0 ? min(progress, link.totalEps) : progress;
-    if (capped <= link.epStatus) {
+    await _autoSyncProgress(history, link);
+  }
+
+  Future<void> _autoSyncProgress(History history, BangumiLink link) async {
+    final progress = await _episodeProgress(history);
+    // The link or the switch may have changed while the chapter list loaded.
+    if (!isEnabled || appdata.settings['bangumiAutoSync'] != true) {
+      return;
+    }
+    final latest = linkOf(history.id, history.sourceKey);
+    if (latest == null || latest.subjectId != link.subjectId) {
+      return;
+    }
+    if (latest.totalEps == 0 && latest.totalVolumes > 0) {
+      return;
+    }
+    if (latest.collectionType == BangumiCollectionType.onHold ||
+        latest.collectionType == BangumiCollectionType.dropped) {
+      return;
+    }
+    final capped = latest.totalEps > 0
+        ? min(progress, latest.totalEps)
+        : progress;
+    if (capped <= latest.epStatus) {
       return;
     }
     final next = nextAutoType(
-      link.collectionType,
+      latest.collectionType,
       progress: capped,
-      totalEps: link.totalEps,
+      totalEps: latest.totalEps,
     );
-    _syncInBackground(link, next, capped);
+    unawaited(_syncInBackground(latest, next, capped));
   }
 
   Future<void> _syncInBackground(
@@ -549,7 +725,7 @@ class BangumiManager with ChangeNotifier {
       _comicType(link.sourceKey),
     );
     if (history != null) {
-      _autoSync(history);
+      unawaited(_autoSync(history));
     }
   }
 
@@ -597,4 +773,12 @@ class BangumiManager with ChangeNotifier {
 
   static ComicType _comicType(String sourceKey) =>
       sourceKey == 'local' ? ComicType.local : ComicType.fromKey(sourceKey);
+}
+
+class _CachedChapters {
+  _CachedChapters(this.chapters);
+
+  final ComicChapters? chapters;
+
+  final DateTime time = DateTime.now();
 }

@@ -310,6 +310,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   var _saving = false;
   String? _error;
   var _localEp = 0;
+  var _typeChanged = false;
 
   bool get _isNewLink => widget.subject != null;
 
@@ -317,6 +318,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   void initState() {
     super.initState();
     _localEp = _manager.localProgress(widget.comic.id, widget.comic.sourceKey);
+    _loadLocalEpisode();
     if (_isNewLink) {
       _subject = widget.subject;
       _type = _defaultType(widget.subject!, null);
@@ -328,6 +330,21 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         _loadLinked();
       }
     }
+  }
+
+  Future<void> _loadLocalEpisode() async {
+    final ep = await _manager.localEpisodeProgress(
+      widget.comic.id,
+      widget.comic.sourceKey,
+    );
+    if (!mounted) return;
+    setState(() {
+      _localEp = ep;
+      final subject = _subject;
+      if (_isNewLink && subject != null && !_typeChanged) {
+        _type = _defaultType(subject, _remote);
+      }
+    });
   }
 
   Future<void> _loadLinked() async {
@@ -378,7 +395,9 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
       if (!mounted) return;
       setState(() {
         _remote = remote;
-        _type = _defaultType(_subject!, remote);
+        if (!_typeChanged) {
+          _type = _defaultType(_subject!, remote);
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -587,7 +606,10 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
                   onSelected: _saving
                       ? null
                       : (_) {
-                          setState(() => _type = type);
+                          setState(() {
+                            _type = type;
+                            _typeChanged = true;
+                          });
                         },
                 ),
             ],

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/bangumi.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/network/bangumi.dart';
 
@@ -133,6 +134,72 @@ void main() {
         historyProgress(history(ep: 2, group: 1, read: ['1-1', '1-2'])),
         2,
       );
+    });
+  });
+
+  group('episodeNumberFromTitle', () {
+    test('reads plain, decimal and range numbers', () {
+      expect(episodeNumberFromTitle('第123话'), 123);
+      expect(episodeNumberFromTitle('81.1'), 81);
+      expect(episodeNumberFromTitle('81.3 番外'), 81);
+      expect(episodeNumberFromTitle('01-06'), 6);
+    });
+
+    test('reads hyphen-separated part titles as the main chapter', () {
+      expect(episodeNumberFromTitle('第1-1话'), 1);
+      expect(episodeNumberFromTitle('第2-1话'), 2);
+      expect(episodeNumberFromTitle('第74.2话'), 74);
+    });
+
+    test('ignores volume entries', () {
+      expect(episodeNumberFromTitle('12卷'), isNull);
+      expect(episodeNumberFromTitle('第12卷'), isNull);
+      expect(episodeNumberFromTitle('第3册'), isNull);
+      expect(episodeNumberFromTitle('Vol.3'), isNull);
+    });
+
+    test('returns null without a number', () {
+      expect(episodeNumberFromTitle('番外'), isNull);
+    });
+  });
+
+  group('episodeProgress', () {
+    History history({int ep = 1, int? group}) {
+      return History.fromMap({
+        'type': 0,
+        'time': 0,
+        'title': 'title',
+        'subtitle': '',
+        'cover': '',
+        'ep': ep,
+        'page': 1,
+        'id': '1',
+        'readEpisode': <String>[],
+        'max_page': 1,
+        'chapter_group': group,
+      });
+    }
+
+    test('uses the chapter number instead of the list index', () {
+      final chapters = ComicChapters({'a': '第100话', 'b': '第99话'});
+      expect(episodeProgress(history(ep: 2), chapters), 99);
+    });
+
+    test('skips a volume entry and takes the next chapter', () {
+      final chapters = ComicChapters({'a': '第10卷', 'b': '81.3', 'c': '81.2'});
+      expect(episodeProgress(history(ep: 1), chapters), 81);
+    });
+
+    test('maps a grouped history to the flattened chapter list', () {
+      final chapters = ComicChapters.grouped({
+        'S1': {'a': '第1话', 'b': '第2话'},
+        'S2': {'c': '第3话'},
+      });
+      expect(episodeProgress(history(ep: 1, group: 2), chapters), 3);
+    });
+
+    test('falls back to the history index without a chapter list', () {
+      expect(episodeProgress(history(ep: 12), null), 12);
     });
   });
 
@@ -393,7 +460,7 @@ void main() {
     test('does nothing while the master switch is off', () async {
       await link();
       appdata.settings['bangumiEnabled'] = false;
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       await Future<void>.delayed(Duration.zero);
       expect(client.updates, isEmpty);
     });
@@ -401,7 +468,7 @@ void main() {
     test('does nothing while automatic sync is off', () async {
       await link();
       appdata.settings['bangumiAutoSync'] = false;
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       await Future<void>.delayed(Duration.zero);
       expect(client.updates, isEmpty);
     });
@@ -453,7 +520,7 @@ void main() {
 
     test('moves wish to doing and sends the new chapter', () async {
       await link();
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       await Future<void>.delayed(Duration.zero);
       expect(client.updates, hasLength(1));
       expect(client.updates.single.type, BangumiCollectionType.doing);
@@ -462,7 +529,7 @@ void main() {
 
     test('completes at the last chapter and caps progress', () async {
       await link(type: BangumiCollectionType.doing, epStatus: 9);
-      manager.autoSyncForTest(history(12));
+      await manager.autoSyncForTest(history(12));
       await Future<void>.delayed(Duration.zero);
       expect(client.updates.single.type, BangumiCollectionType.done);
       expect(client.updates.single.epStatus, 10);
@@ -474,7 +541,7 @@ void main() {
         BangumiCollectionType.dropped,
       ]) {
         await link(type: type);
-        manager.autoSyncForTest(history(1));
+        await manager.autoSyncForTest(history(1));
         await Future<void>.delayed(Duration.zero);
         expect(client.updates, isEmpty);
         await manager.removeLink(manager.linkOf('1', 'local')!);
@@ -485,8 +552,8 @@ void main() {
       await link();
       final blocker = Completer<void>();
       client.blocker = blocker;
-      manager.autoSyncForTest(history(1));
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(client.updates, hasLength(1));
       blocker.complete();
       await Future<void>.delayed(Duration.zero);
@@ -498,7 +565,7 @@ void main() {
         final saved = await link();
         final blocker = Completer<void>();
         client.blocker = blocker;
-        manager.autoSyncForTest(history(1));
+        await manager.autoSyncForTest(history(1));
         expect(client.updates, hasLength(1));
 
         client.blocker = null;
@@ -524,7 +591,7 @@ void main() {
       final saved = await link(type: BangumiCollectionType.doing);
       final blocker = Completer<void>();
       client.blocker = blocker;
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(client.updates, hasLength(1));
 
       client.blocker = null;
@@ -552,7 +619,7 @@ void main() {
       );
       client.updates.clear();
 
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       await pumpEventQueue();
 
       expect(client.updates, isEmpty);
@@ -564,7 +631,7 @@ void main() {
       await link();
       final blocker = Completer<void>();
       client.blocker = blocker;
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(client.updates, hasLength(1));
 
       HistoryManager().addHistory(history(2));
@@ -582,7 +649,7 @@ void main() {
       final first = await link();
       final blocker = Completer<void>();
       client.blocker = blocker;
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(client.updates, hasLength(1));
 
       client.blocker = null;
@@ -609,7 +676,7 @@ void main() {
         kind: BangumiErrorKind.auth,
       );
 
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(
         await failure.future.timeout(const Duration(seconds: 5)),
         isA<BangumiException>(),
@@ -623,7 +690,7 @@ void main() {
       manager.onAutoSyncFailed = (_, _, error) => failure.complete(error);
       client.error = BangumiException('network down');
 
-      manager.autoSyncForTest(history(1));
+      await manager.autoSyncForTest(history(1));
       expect(
         await failure.future.timeout(const Duration(seconds: 5)),
         isA<BangumiException>(),
