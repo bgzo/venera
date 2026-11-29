@@ -310,7 +310,6 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   var _saving = false;
   String? _error;
   var _localEp = 0;
-  var _localEpFromTitle = false;
   var _typeChanged = false;
 
   bool get _isNewLink => widget.subject != null;
@@ -341,7 +340,6 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     if (!mounted) return;
     setState(() {
       _localEp = progress.ep;
-      _localEpFromTitle = progress.fromTitle;
       final subject = _subject;
       if (_isNewLink && subject != null && !_typeChanged) {
         _type = _defaultType(subject, _remote);
@@ -441,15 +439,26 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
       _error = null;
     });
     try {
-      final totalEps = subject.eps > 0 ? subject.eps : (_link?.totalEps ?? 0);
-      final local = totalEps > 0 ? min(_localEp, totalEps) : _localEp;
+      // The page may have been open while the link or the reading progress
+      // advanced, so read the live values instead of the captured state.
+      final link = _isNewLink
+          ? null
+          : _manager.linkOf(widget.comic.id, widget.comic.sourceKey);
+      if (!_isNewLink && link == null) {
+        return;
+      }
+      final progress = await _manager.localEpisodeProgress(
+        widget.comic.id,
+        widget.comic.sourceKey,
+      );
+      final totalEps = subject.eps > 0 ? subject.eps : (link?.totalEps ?? 0);
+      final local = totalEps > 0 ? min(progress.ep, totalEps) : progress.ep;
       final base = manualSyncProgress(
         local: local,
-        localFromTitle: _localEpFromTitle,
-        link: _link,
+        localFromTitle: progress.fromTitle,
+        link: link,
         remoteEp: _remote?.epStatus ?? 0,
       );
-      final link = _link;
       if (link == null) {
         await _manager.linkAndSync(
           comicId: widget.comic.id,
