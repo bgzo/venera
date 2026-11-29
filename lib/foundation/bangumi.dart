@@ -62,7 +62,7 @@ final _volumeTitlePattern = RegExp(
 );
 
 final _partTitlePattern = RegExp(
-  r'第\s*(\d+(?:\.\d+)?)\s*[-~～—–－]\s*\d+(?:\.\d+)?\s*[话話回集章]',
+  r'第\s*(\d+(?:\.\d+)?)\s*[-~～—–－至到]\s*\d+(?:\.\d+)?\s*[话話回集章]',
 );
 
 final _chapterMarkerPattern = RegExp(r'第?\s*(\d+(?:\.\d+)?)\s*[话話回集章]');
@@ -76,6 +76,9 @@ final _numberPattern = RegExp(r'\d+(?:\.\d+)?');
 ///
 /// `81.3` -> 81, `01-06` -> 6, `第1-2话` -> 1, `第123话` -> 123,
 /// `第12卷` -> null.
+///
+/// `第N-M话` is read as chapter N part M even when the separator is `至` or
+/// `到`, so the same range written with different punctuation cannot disagree.
 int? episodeNumberFromTitle(String title) {
   if (_volumeTitlePattern.hasMatch(title)) {
     return null;

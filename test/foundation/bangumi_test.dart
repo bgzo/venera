@@ -151,6 +151,11 @@ void main() {
       expect(episodeNumberFromTitle('第74.2话'), 74);
     });
 
+    test('treats 至 and 到 like a hyphen in part titles', () {
+      expect(episodeNumberFromTitle('第1至2话'), 1);
+      expect(episodeNumberFromTitle('第1到2话'), 1);
+    });
+
     test('ignores volume entries', () {
       expect(episodeNumberFromTitle('12卷'), isNull);
       expect(episodeNumberFromTitle('第12卷'), isNull);
