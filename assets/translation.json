@@ -592,6 +592,10 @@
     "Total volumes": "总册数",
     "Local read": "本地已读",
     "Bangumi progress": "Bangumi 进度",
+    "Progress": "进度",
+    "Enter a valid progress.": "请输入有效的话数进度。",
+    "Bangumi progress not synced: @name · chapter list unavailable": "Bangumi 进度未同步：@name · 无法加载章节列表",
+    "Bangumi progress is ahead: @name · @remote; adjust it on the subject page": "Bangumi 进度更高：@name · @remote，请在条目页手动调整",
     "Status": "状态",
     "Save and sync": "保存并同步",
     "Unlink": "解除关联",
@@ -634,7 +638,8 @@
     "Enable Bangumi sync in Settings > Bangumi": "请先在 设置 > Bangumi 开启同步",
     "Unlink selected": "解除所选关联",
     "Reading a new chapter will switch the status to reading.": "读到新章节后，状态会自动变为在读。",
-    "This entry tracks volumes; automatic chapter progress sync does not apply.": "该条目以册为单位，自动同步不会推进卷进度。"
+    "This entry tracks volumes; automatic chapter progress sync does not apply.": "该条目以册为单位，自动同步不会推进卷进度。",
+    "This comic is no longer linked to a Bangumi subject.": "该漫画已不再关联 Bangumi 条目。"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1229,6 +1234,10 @@
     "Total volumes": "總冊數",
     "Local read": "本地已讀",
     "Bangumi progress": "Bangumi 進度",
+    "Progress": "進度",
+    "Enter a valid progress.": "請輸入有效的話數進度。",
+    "Bangumi progress not synced: @name · chapter list unavailable": "Bangumi 進度未同步：@name · 無法載入章節列表",
+    "Bangumi progress is ahead: @name · @remote; adjust it on the subject page": "Bangumi 進度較高：@name · @remote，請在條目頁手動調整",
     "Status": "狀態",
     "Save and sync": "儲存並同步",
     "Unlink": "解除關聯",
@@ -1271,6 +1280,7 @@
     "Enable Bangumi sync in Settings > Bangumi": "請先在 設定 > Bangumi 開啟同步",
     "Unlink selected": "解除所選關聯",
     "Reading a new chapter will switch the status to reading.": "讀到新章節後，狀態會自動變為在讀。",
-    "This entry tracks volumes; automatic chapter progress sync does not apply.": "該條目以冊為單位，自動同步不會推進卷進度。"
+    "This entry tracks volumes; automatic chapter progress sync does not apply.": "該條目以冊為單位，自動同步不會推進卷進度。",
+    "This comic is no longer linked to a Bangumi subject.": "該漫畫已不再關聯 Bangumi 條目。"
   }
 }

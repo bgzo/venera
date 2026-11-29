@@ -28,6 +28,16 @@ Run all three (in that order) before pushing; CI runs them on every PR/push to m
 - Super-resolution subsystem: `lib/super_resolution/` (pure-Dart Anime4K upscaler, cache store, task scheduler), initialized from `lib/init.dart`.
 - Local-comic import expects directories with `cover.[ext]` + images (chapters as subdirs) — see `doc/import_comic.md`. CBZ/EPUB export in `lib/utils/cbz.dart` / `lib/utils/epub.dart`.
 
+## Local app data (macOS)
+
+The macOS build is sandboxed, so app data is here (not `~/Library/Application Support`):
+
+```
+/Users/bgzo/Library/Containers/cc.bgzo.venera/Data/Library/Application Support/cc.bgzo.venera
+```
+
+That directory holds `history.db`, `bangumi.db`, `comic_source/`, `logs.txt`, etc. Look there directly instead of searching the whole disk.
+
 ## Release
 
 - Bump `version:` in `pubspec.yaml`, then tag `v*`. `.github/workflows/main.yml` builds all platforms (macOS DMG, iOS unsigned IPA, APKs, Windows via `windows/build.py`, Linux .deb via `debian/build.py` + `flutter_to_arch`) and publishes a GitHub release.
