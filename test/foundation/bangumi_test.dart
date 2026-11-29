@@ -113,113 +113,6 @@ void main() {
     });
   });
 
-  group('manualSyncProgress', () {
-    BangumiLink link({int epStatus = 0, bool epFromTitle = true}) {
-      return BangumiLink(
-        comicId: '1',
-        sourceKey: 'source',
-        subjectId: 2,
-        subjectName: 'Name',
-        subjectNameCn: '',
-        seriesStatus: BangumiSeriesStatus.ongoing,
-        totalEps: 0,
-        totalVolumes: 0,
-        collectionType: BangumiCollectionType.doing,
-        epStatus: epStatus,
-        epFromTitle: epFromTitle,
-        updatedAt: DateTime(2026),
-      );
-    }
-
-    test('uses the parsed title and ignores an index baseline', () {
-      final base = manualSyncProgress(
-        local: 72,
-        localFromTitle: true,
-        link: link(epStatus: 103, epFromTitle: false),
-        remoteEp: 103,
-      );
-      expect(base.ep, 72);
-      expect(base.fromTitle, isTrue);
-    });
-
-    test('reuses an index baseline when the source failed', () {
-      final base = manualSyncProgress(
-        local: 105,
-        localFromTitle: false,
-        link: link(epStatus: 103, epFromTitle: false),
-        remoteEp: 103,
-      );
-      expect(base.ep, 103);
-      expect(base.fromTitle, isFalse);
-    });
-
-    test('keeps a title-based baseline when the source failed', () {
-      final base = manualSyncProgress(
-        local: 105,
-        localFromTitle: false,
-        link: link(epStatus: 72),
-        remoteEp: 72,
-      );
-      expect(base.ep, 72);
-      expect(base.fromTitle, isTrue);
-    });
-
-    test('keeps an adopted remote progress rebase-eligible', () {
-      final base = manualSyncProgress(
-        local: 0,
-        localFromTitle: false,
-        link: null,
-        remoteEp: 40,
-      );
-      expect(base.ep, 40);
-      expect(base.fromTitle, isFalse);
-    });
-
-    test('does not trust a remote index above the local title', () {
-      final base = manualSyncProgress(
-        local: 72,
-        localFromTitle: true,
-        link: null,
-        remoteEp: 103,
-      );
-      expect(base.ep, 103);
-      expect(base.fromTitle, isFalse);
-    });
-
-    test('trusts a remote baseline within the local title', () {
-      final base = manualSyncProgress(
-        local: 72,
-        localFromTitle: true,
-        link: null,
-        remoteEp: 60,
-      );
-      expect(base.ep, 72);
-      expect(base.fromTitle, isTrue);
-    });
-
-    test('keeps title semantics for an empty title-based link', () {
-      final base = manualSyncProgress(
-        local: 0,
-        localFromTitle: false,
-        link: link(epStatus: 0),
-        remoteEp: 0,
-      );
-      expect(base.ep, 0);
-      expect(base.fromTitle, isTrue);
-    });
-
-    test('adopts remote progress above a title-based link', () {
-      final base = manualSyncProgress(
-        local: 72,
-        localFromTitle: true,
-        link: link(epStatus: 72),
-        remoteEp: 80,
-      );
-      expect(base.ep, 80);
-      expect(base.fromTitle, isTrue);
-    });
-  });
-
   group('historyProgress', () {
     History history({int ep = 0, int? group, List<String> read = const []}) {
       return History.fromMap({
@@ -357,7 +250,6 @@ void main() {
         totalVolumes: 0,
         collectionType: type,
         epStatus: epStatus,
-        epFromTitle: true,
         updatedAt: DateTime(2026),
       );
     }
@@ -693,14 +585,18 @@ void main() {
       expect(client.updates.single.epStatus, 0);
     });
 
-    test('does not resend unchanged fields on save', () async {
-      final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
-      await manager.updateLink(
+    test('an explicit save sends the entered value', () async {
+      final saved = await link(
+        type: BangumiCollectionType.doing,
+        epStatus: 103,
+      );
+      final updated = await manager.updateLink(
         saved,
         type: BangumiCollectionType.doing,
-        epStatus: 5,
+        epStatus: 72,
       );
-      expect(client.updates, isEmpty);
+      expect(updated.epStatus, 72);
+      expect(client.updates.single.epStatus, 72);
     });
 
     test('moves wish to doing and sends the new chapter', () async {
@@ -739,6 +635,7 @@ void main() {
       client.blocker = blocker;
       await manager.autoSyncForTest(history(1));
       await manager.autoSyncForTest(history(1));
+      await pumpEventQueue();
       expect(client.updates, hasLength(1));
       blocker.complete();
       await Future<void>.delayed(Duration.zero);
@@ -751,6 +648,7 @@ void main() {
         final blocker = Completer<void>();
         client.blocker = blocker;
         await manager.autoSyncForTest(history(1));
+        await pumpEventQueue();
         expect(client.updates, hasLength(1));
 
         client.blocker = null;
@@ -762,7 +660,7 @@ void main() {
         blocker.complete();
         await pumpEventQueue();
 
-        expect(client.updates, hasLength(3));
+        expect(client.updates, hasLength(2));
         expect(client.updates.last.type, BangumiCollectionType.onHold);
         expect(client.updates.last.epStatus, 0);
 
@@ -772,11 +670,12 @@ void main() {
       },
     );
 
-    test('converges the remote when progress changes in flight', () async {
+    test('keeps a newer manual progress written in flight', () async {
       final saved = await link(type: BangumiCollectionType.doing);
       final blocker = Completer<void>();
       client.blocker = blocker;
       await manager.autoSyncForTest(history(1));
+      await pumpEventQueue();
       expect(client.updates, hasLength(1));
 
       client.blocker = null;
@@ -788,8 +687,7 @@ void main() {
       blocker.complete();
       await pumpEventQueue();
 
-      expect(client.updates, hasLength(3));
-      expect(client.updates.last.type, isNull);
+      expect(client.updates, hasLength(2));
       expect(client.updates.last.epStatus, 10);
       expect(manager.linkOf('1', 'local')!.epStatus, 10);
     });
@@ -817,6 +715,7 @@ void main() {
       final blocker = Completer<void>();
       client.blocker = blocker;
       await manager.autoSyncForTest(history(1));
+      await pumpEventQueue();
       expect(client.updates, hasLength(1));
 
       HistoryManager().addHistory(history(2));
@@ -835,6 +734,7 @@ void main() {
       final blocker = Completer<void>();
       client.blocker = blocker;
       await manager.autoSyncForTest(history(1));
+      await pumpEventQueue();
       expect(client.updates, hasLength(1));
 
       client.blocker = null;
@@ -933,20 +833,6 @@ void main() {
       },
     );
 
-    test('refreshMetadata skips an unchanged subject', () async {
-      final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
-      var notified = 0;
-      void listener() => notified++;
-      manager.addListener(listener);
-      addTearDown(() => manager.removeListener(listener));
-
-      final refreshed = await manager.refreshMetadata(saved, subject);
-
-      expect(notified, 0);
-      expect(refreshed.totalEps, saved.totalEps);
-      expect(refreshed.epStatus, saved.epStatus);
-    });
-
     test('does not resurrect a link removed while loading', () async {
       final saved = await link(type: BangumiCollectionType.doing, epStatus: 5);
       await manager.removeLink(saved);
@@ -961,28 +847,6 @@ void main() {
       );
 
       expect(manager.linkOf('1', 'local'), isNull);
-    });
-
-    test('localProgress uses the matching history source', () {
-      HistoryManager().clearHistory();
-      HistoryManager().addHistory(history(1));
-      HistoryManager().addHistory(
-        History.fromMap({
-          'type': 1,
-          'time': 0,
-          'title': 'title',
-          'subtitle': '',
-          'cover': '',
-          'ep': 7,
-          'page': 1,
-          'id': '1',
-          'readEpisode': <String>[],
-          'max_page': 1,
-          'chapter_group': null,
-        }),
-      );
-      expect(manager.localProgress('1', 'local'), 1);
-      HistoryManager().clearHistory();
     });
 
     test('reuses the client until the token changes', () {
@@ -1000,31 +864,105 @@ void main() {
       expect(created, 2);
     });
 
-    test('rebases progress that was stored as a chapter index', () async {
-      final saved = await manager.linkAndSync(
+    test('keeps the stored progress for local files', () async {
+      await link(type: BangumiCollectionType.doing, epStatus: 10);
+      client.updates.clear();
+
+      await manager.autoSyncForTest(history(5));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+    });
+
+    test('skips a chapter when Bangumi is ahead', () async {
+      await manager.linkAndSync(
         comicId: '1',
         sourceKey: 'Komiic',
         subject: longSubject,
         type: BangumiCollectionType.doing,
-        epStatus: 103,
+        epStatus: 0,
       );
-      expect(saved.epFromTitle, isFalse);
+      manager.setRemoteCollectionForTest(
+        5,
+        const BangumiUserCollection(
+          type: BangumiCollectionType.doing,
+          epStatus: 103,
+        ),
+      );
       manager.chapterLoader = (_) async => ComicChapters({
         for (var i = 1; i <= 60; i++) '$i': '第$i话',
         '61': '第72.2话',
       });
+      BangumiSyncSkip? skipped;
+      var remoteEp = 0;
+      manager.onAutoSyncSkipped = (_, reason, ep) {
+        skipped = reason;
+        remoteEp = ep;
+      };
       client.updates.clear();
 
       await manager.autoSyncForTest(sourceHistory(61));
       await pumpEventQueue();
 
-      expect(client.updates.single.epStatus, 72);
-      final latest = manager.linkOf('1', 'Komiic')!;
-      expect(latest.epStatus, 72);
-      expect(latest.epFromTitle, isTrue);
+      expect(client.updates, isEmpty);
+      expect(skipped, BangumiSyncSkip.remoteAhead);
+      expect(remoteEp, 103);
+      expect(manager.linkOf('1', 'Komiic')!.epStatus, 72);
     });
 
-    test('adds the chapter-title flag to an existing database', () {
+    test('notifies once while the remote value is unchanged', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 0,
+      );
+      manager.setRemoteCollectionForTest(
+        5,
+        const BangumiUserCollection(
+          type: BangumiCollectionType.doing,
+          epStatus: 103,
+        ),
+      );
+      manager.chapterLoader = (_) async => ComicChapters({
+        for (var i = 1; i <= 61; i++) '$i': '第$i话',
+        '62': '第73话',
+      });
+      var notices = 0;
+      manager.onAutoSyncSkipped = (_, _, _) => notices++;
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(61));
+      await pumpEventQueue();
+      await manager.autoSyncForTest(sourceHistory(62));
+      await pumpEventQueue();
+
+      expect(notices, 1);
+      expect(client.updates, isEmpty);
+    });
+
+    test('skips and reports when the chapter list is unavailable', () async {
+      await manager.linkAndSync(
+        comicId: '1',
+        sourceKey: 'Komiic',
+        subject: longSubject,
+        type: BangumiCollectionType.doing,
+        epStatus: 0,
+      );
+      manager.chapterLoader = (_) async => null;
+      BangumiSyncSkip? skipped;
+      manager.onAutoSyncSkipped = (_, reason, _) => skipped = reason;
+      client.updates.clear();
+
+      await manager.autoSyncForTest(sourceHistory(1));
+      await pumpEventQueue();
+
+      expect(client.updates, isEmpty);
+      expect(skipped, BangumiSyncSkip.chaptersUnavailable);
+    });
+
+    test('clears progress written before titles were parsed', () {
       manager.resetForTest();
       final oldDb = sqlite3.openInMemory();
       addTearDown(oldDb.dispose);
@@ -1046,87 +984,47 @@ void main() {
       ''');
       oldDb.execute(
         'INSERT INTO bangumi_links VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
-        ['1', 'Komiic', 2, 'Name', '', 1, 10, 0, 3, 103, 0],
+        ['1', 'Komiic', 5, 'Name', '', 1, 0, 0, 3, 103, 0],
       );
 
       manager.initForTest(oldDb);
+      expect(manager.linkOf('1', 'Komiic')!.epStatus, 0);
 
-      final link = manager.linkOf('1', 'Komiic')!;
-      expect(link.epStatus, 103);
-      expect(link.epFromTitle, isFalse);
+      // The reset runs once, so progress written afterwards survives.
+      oldDb.execute('UPDATE bangumi_links SET ep_status = 50;');
+      manager.resetForTest();
+      manager.initForTest(oldDb);
+      expect(manager.linkOf('1', 'Komiic')!.epStatus, 50);
     });
 
-    test('corrects a remote index adopted by a new link', () async {
-      // manualSyncProgress keeps the remote value but marks the link legacy.
-      await manager.linkAndSync(
-        comicId: '1',
-        sourceKey: 'Komiic',
-        subject: longSubject,
+    test('fetches the remote progress once per run', () async {
+      await link(type: BangumiCollectionType.doing, epStatus: 1);
+      // Simulate a cold start: the row survives, the session cache does not.
+      manager.resetForTest();
+      manager.initForTest(db);
+      manager.clientFactory = (_) => client;
+      client.remote = const BangumiUserCollection(
         type: BangumiCollectionType.doing,
-        epStatus: 103,
+        epStatus: 5,
       );
-      manager.chapterLoader = (_) async => ComicChapters({
-        for (var i = 1; i <= 60; i++) '$i': '第$i话',
-        '61': '第72.2话',
-      });
-      client.updates.clear();
+      client.collectionCalls = 0;
 
-      await manager.autoSyncForTest(sourceHistory(61));
+      await manager.autoSyncForTest(history(2));
+      await pumpEventQueue();
+      await manager.autoSyncForTest(history(3));
       await pumpEventQueue();
 
-      expect(client.updates.single.epStatus, 72);
-      expect(manager.linkOf('1', 'Komiic')!.epStatus, 72);
-    });
-
-    test('never sends lower progress for a title-based link', () async {
-      await manager.linkAndSync(
-        comicId: '1',
-        sourceKey: 'Komiic',
-        subject: longSubject,
-        type: BangumiCollectionType.doing,
-        epStatus: 80,
-        epFromTitle: true,
-      );
-      manager.chapterLoader = (_) async =>
-          ComicChapters({for (var i = 1; i <= 60; i++) '$i': '第$i话'});
-      client.updates.clear();
-
-      await manager.autoSyncForTest(sourceHistory(60));
-      await pumpEventQueue();
-
+      expect(client.collectionCalls, 1);
       expect(client.updates, isEmpty);
-      expect(manager.linkOf('1', 'Komiic')!.epStatus, 80);
     });
 
-    test('ignores a fallback index against a title-based link', () async {
-      await manager.linkAndSync(
-        comicId: '1',
-        sourceKey: 'Komiic',
-        subject: longSubject,
-        type: BangumiCollectionType.doing,
-        epStatus: 72,
-        epFromTitle: true,
-      );
+    test('reports no episode when the chapter list is missing', () async {
+      HistoryManager().clearHistory();
+      HistoryManager().addHistory(sourceHistory(1));
       manager.chapterLoader = (_) async => null;
-      client.updates.clear();
 
-      await manager.autoSyncForTest(sourceHistory(103));
-      await pumpEventQueue();
-
-      expect(client.updates, isEmpty);
-      final latest = manager.linkOf('1', 'Komiic')!;
-      expect(latest.epStatus, 72);
-      expect(latest.epFromTitle, isTrue);
-    });
-
-    test('keeps the stored progress for local files', () async {
-      await link(type: BangumiCollectionType.doing, epStatus: 10);
-      client.updates.clear();
-
-      await manager.autoSyncForTest(history(5));
-      await pumpEventQueue();
-
-      expect(client.updates, isEmpty);
+      expect(await manager.localEpisodeProgress('1', 'Komiic'), isNull);
+      HistoryManager().clearHistory();
     });
 
     test('does not load chapters before any progress', () async {
@@ -1157,8 +1055,7 @@ void main() {
         sourceKey: 'Komiic',
         subject: subject,
         type: BangumiCollectionType.doing,
-        epStatus: 9,
-        epFromTitle: true,
+        epStatus: 8,
       );
       manager.chapterLoader = (_) async => ComicChapters({
         for (var i = 1; i <= 9; i++) '$i': '第$i话',
@@ -1170,7 +1067,8 @@ void main() {
       await manager.autoSyncForTest(sourceHistory(10));
       await pumpEventQueue();
 
-      expect(client.updates, isEmpty);
+      // The date yields no number; the previous chapter is reported instead.
+      expect(client.updates.single.epStatus, 9);
       expect(
         manager.linkOf('1', 'Komiic')!.collectionType,
         BangumiCollectionType.doing,
@@ -1192,37 +1090,11 @@ void main() {
       final second = manager.localEpisodeProgress('1', 'Komiic');
       gate.complete();
 
-      expect((await first).ep, 42);
-      expect((await second).ep, 42);
-      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 42);
+      expect(await first, 42);
+      expect(await second, 42);
+      expect(await manager.localEpisodeProgress('1', 'Komiic'), 42);
       expect(loads, 1);
       HistoryManager().clearHistory();
-    });
-
-    test('keeps a repeatedly read comic in the chapter cache', () async {
-      HistoryManager().clearHistory();
-      final ids = [for (var i = 0; i < 33; i++) 'comic$i'];
-      for (final id in ids) {
-        HistoryManager().addHistory(sourceHistory(1, id: id));
-      }
-      final loads = <String, int>{};
-      manager.chapterLoader = (history) async {
-        loads.update(history.id, (value) => value + 1, ifAbsent: () => 1);
-        return ComicChapters({'a': '第1话'});
-      };
-
-      for (final id in ids.take(32)) {
-        await manager.localEpisodeProgress(id, 'Komiic');
-      }
-      // Touch the first comic so it is no longer the oldest entry.
-      await manager.localEpisodeProgress(ids.first, 'Komiic');
-      await manager.localEpisodeProgress(ids.last, 'Komiic');
-      expect(loads[ids.last], 1);
-
-      await manager.localEpisodeProgress(ids.first, 'Komiic');
-      expect(loads[ids.first], 1);
-      await manager.localEpisodeProgress(ids[1], 'Komiic');
-      expect(loads[ids[1]], 2);
     });
 
     test('retries a failed chapter load instead of reusing it', () async {
@@ -1235,45 +1107,9 @@ void main() {
         return loads == 1 ? null : ComicChapters({'a': '第42话'});
       };
 
-      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 1);
-      expect((await manager.localEpisodeProgress('1', 'Komiic')).ep, 42);
+      expect(await manager.localEpisodeProgress('1', 'Komiic'), isNull);
+      expect(await manager.localEpisodeProgress('1', 'Komiic'), 42);
       expect(loads, 2);
-      HistoryManager().clearHistory();
-    });
-
-    test('only syncs the history that changed', () async {
-      HistoryManager().clearHistory();
-      HistoryManager().addHistory(sourceHistory(1, id: '7'));
-      HistoryManager().addHistory(sourceHistory(1, id: '8'));
-      for (final id in ['7', '8']) {
-        await manager.linkAndSync(
-          comicId: id,
-          sourceKey: 'Komiic',
-          subject: longSubject,
-          type: BangumiCollectionType.doing,
-          epStatus: 0,
-        );
-      }
-      var loads = 0;
-      manager.chapterLoader = (_) async {
-        loads++;
-        return ComicChapters({'a': '第1话'});
-      };
-
-      manager.historyChangedForTest();
-      await pumpEventQueue();
-      expect(loads, 2);
-
-      manager.expireChapterCacheForTest();
-      manager.historyChangedForTest();
-      await pumpEventQueue();
-      expect(loads, 2);
-
-      manager.expireChapterCacheForTest();
-      HistoryManager().addHistory(sourceHistory(2, id: '8'));
-      manager.historyChangedForTest();
-      await pumpEventQueue();
-      expect(loads, 3);
       HistoryManager().clearHistory();
     });
   });
@@ -1285,6 +1121,14 @@ class _FakeBangumiClient extends BangumiClient {
   final updates = <_FakeUpdate>[];
   Completer<void>? blocker;
   Object? error;
+  BangumiUserCollection? remote;
+  var collectionCalls = 0;
+
+  @override
+  Future<BangumiUserCollection?> getCollection(int subjectId) async {
+    collectionCalls++;
+    return remote;
+  }
 
   @override
   Future<void> updateCollection(

@@ -65,6 +65,23 @@ Future<void> init({bool autoExport = true}) async {
       }),
     );
   };
+  // Skips are actionable, so they are surfaced as well.
+  BangumiManager().onAutoSyncSkipped = (link, reason, remoteEp) {
+    final context = App.rootNavigatorKey.currentContext;
+    if (context == null) {
+      return;
+    }
+    final message = switch (reason) {
+      BangumiSyncSkip.chaptersUnavailable =>
+        'Bangumi progress not synced: @name · chapter list unavailable'
+            .tlParams({'name': link.displayName}),
+      BangumiSyncSkip.remoteAhead =>
+        'Bangumi progress is ahead: @name · @remote; adjust it on the subject '
+                'page'
+            .tlParams({'name': link.displayName, 'remote': remoteEp}),
+    };
+    context.showMessage(message: message);
+  };
   await SingleInstanceCookieJar.createInstance();
   try {
     var futures = [

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/bangumi.dart';
@@ -309,15 +310,17 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   var _loading = false;
   var _saving = false;
   String? _error;
-  var _localEp = 0;
+  int? _localEp;
+  var _localReady = false;
   var _typeChanged = false;
+  final _progress = TextEditingController();
+  var _progressEdited = false;
 
   bool get _isNewLink => widget.subject != null;
 
   @override
   void initState() {
     super.initState();
-    _localEp = _manager.localProgress(widget.comic.id, widget.comic.sourceKey);
     _loadLocalEpisode();
     if (_isNewLink) {
       _subject = widget.subject;
@@ -332,19 +335,41 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     }
   }
 
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadLocalEpisode() async {
-    final progress = await _manager.localEpisodeProgress(
+    final ep = await _manager.localEpisodeProgress(
       widget.comic.id,
       widget.comic.sourceKey,
     );
     if (!mounted) return;
     setState(() {
-      _localEp = progress.ep;
+      _localEp = ep;
+      _localReady = true;
+      _fillProgress();
       final subject = _subject;
       if (_isNewLink && subject != null && !_typeChanged) {
         _type = _defaultType(subject, _remote);
       }
     });
+  }
+
+  /// Prefills the editable progress with the higher of local and remote, so a
+  /// plain save never lowers what Bangumi already has.
+  void _fillProgress() {
+    if (_progressEdited) {
+      return;
+    }
+    final totalEps = _subject?.eps ?? _link?.totalEps ?? 0;
+    var value = max(_localEp ?? 0, _remote?.epStatus ?? 0);
+    if (totalEps > 0) {
+      value = min(value, totalEps);
+    }
+    _progress.text = '$value';
   }
 
   Future<void> _loadLinked() async {
@@ -360,7 +385,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         _link = refreshed;
       });
       try {
-        final remote = await client.getCollection(link.subjectId);
+        final remote = await _manager.remoteCollection(link.subjectId);
         if (remote != null) {
           final latest =
               _manager.linkOf(widget.comic.id, widget.comic.sourceKey) ??
@@ -369,6 +394,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           if (!mounted) return;
           setState(() {
             _remote = remote;
+            _fillProgress();
             if (!_typeChanged) {
               _type = remote.type;
             }
@@ -376,7 +402,10 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           });
         } else {
           if (!mounted) return;
-          setState(() => _remote = null);
+          setState(() {
+            _remote = null;
+            _fillProgress();
+          });
         }
       } catch (e) {
         if (!mounted) return;
@@ -393,10 +422,11 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
   Future<void> _loadRemote(int subjectId) async {
     setState(() => _loading = true);
     try {
-      final remote = await _manager.client.getCollection(subjectId);
+      final remote = await _manager.remoteCollection(subjectId);
       if (!mounted) return;
       setState(() {
         _remote = remote;
+        _fillProgress();
         if (!_typeChanged) {
           _type = _defaultType(_subject!, remote);
         }
@@ -413,17 +443,18 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     BangumiSubject subject,
     BangumiUserCollection? remote,
   ) {
-    final local = subject.eps > 0 ? min(_localEp, subject.eps) : _localEp;
+    final local = _localEp ?? 0;
+    final value = subject.eps > 0 ? min(local, subject.eps) : local;
     var type =
         remote?.type ??
-        (local > 0 ? BangumiCollectionType.doing : BangumiCollectionType.wish);
-    if (type == BangumiCollectionType.wish && local > 0) {
+        (value > 0 ? BangumiCollectionType.doing : BangumiCollectionType.wish);
+    if (type == BangumiCollectionType.wish && value > 0) {
       type = BangumiCollectionType.doing;
     }
     if ((type == BangumiCollectionType.wish ||
             type == BangumiCollectionType.doing) &&
         subject.eps > 0 &&
-        local >= subject.eps) {
+        value >= subject.eps) {
       type = BangumiCollectionType.done;
     }
     return type;
@@ -439,8 +470,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
       _error = null;
     });
     try {
-      // The page may have been open while the link or the reading progress
-      // advanced, so read the live values instead of the captured state.
+      // The page may have been open while the link was removed.
       final link = _isNewLink
           ? null
           : _manager.linkOf(widget.comic.id, widget.comic.sourceKey);
@@ -452,26 +482,20 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         );
         return;
       }
-      final progress = await _manager.localEpisodeProgress(
-        widget.comic.id,
-        widget.comic.sourceKey,
-      );
+      final input = int.tryParse(_progress.text.trim());
+      if (input == null || input < 0) {
+        setState(() => _error = 'Enter a valid progress.'.tl);
+        return;
+      }
       final totalEps = subject.eps > 0 ? subject.eps : (link?.totalEps ?? 0);
-      final local = totalEps > 0 ? min(progress.ep, totalEps) : progress.ep;
-      final base = manualSyncProgress(
-        local: local,
-        localFromTitle: progress.fromTitle,
-        link: link,
-        remoteEp: _remote?.epStatus ?? 0,
-      );
+      final ep = totalEps > 0 ? min(input, totalEps) : input;
       if (link == null) {
         await _manager.linkAndSync(
           comicId: widget.comic.id,
           sourceKey: widget.comic.sourceKey,
           subject: subject,
           type: _type,
-          epStatus: base.ep,
-          epFromTitle: base.fromTitle,
+          epStatus: ep,
         );
       } else {
         final refreshed = link.copyWith(
@@ -481,12 +505,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           totalEps: subject.eps,
           totalVolumes: subject.volumes,
         );
-        await _manager.updateLink(
-          refreshed,
-          type: _type,
-          epStatus: base.ep,
-          epFromTitle: base.fromTitle,
-        );
+        await _manager.updateLink(refreshed, type: _type, epStatus: ep);
       }
       if (!mounted) return;
       context.showMessage(message: 'Synced to Bangumi'.tl);
@@ -543,7 +562,11 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         BangumiSeriesStatus.unknown;
     final totalEps = subject?.eps ?? link?.totalEps ?? 0;
     final totalVolumes = subject?.volumes ?? link?.totalVolumes ?? 0;
-    final localEp = totalEps > 0 ? min(_localEp, totalEps) : _localEp;
+    final localEp = _localEp == null
+        ? null
+        : totalEps > 0
+        ? min(_localEp!, totalEps)
+        : _localEp;
     final cover = subject?.coverLarge ?? '';
 
     return PopUpWidgetScaffold(
@@ -609,7 +632,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
             runSpacing: 6,
             children: [
               Text(
-                '${'Local read'.tl}: $localEp'
+                '${'Local read'.tl}: ${localEp ?? '—'}'
                 '${totalEps > 0 ? ' / $totalEps' : ''}',
               ),
               if (_remote != null)
@@ -618,6 +641,19 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
                   '${totalEps > 0 ? ' / $totalEps' : ''}',
                 ),
             ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _progress,
+            enabled: !_saving,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => _progressEdited = true,
+            decoration: InputDecoration(
+              labelText: 'Progress'.tl,
+              suffixText: totalEps > 0 ? '/ $totalEps' : null,
+              border: const OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 20),
           Text('Status'.tl, style: context.textTheme.titleSmall),
@@ -641,7 +677,7 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
                 ),
             ],
           ),
-          if (_type == BangumiCollectionType.wish && _localEp > 0) ...[
+          if (_type == BangumiCollectionType.wish && (_localEp ?? 0) > 0) ...[
             const SizedBox(height: 8),
             Text(
               'Reading a new chapter will switch the status to reading.'.tl,
@@ -659,7 +695,9 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
           ],
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: subject == null || _saving ? null : _save,
+            onPressed: subject == null || _saving || _loading || !_localReady
+                ? null
+                : _save,
             child: _saving
                 ? const SizedBox(
                     width: 18,

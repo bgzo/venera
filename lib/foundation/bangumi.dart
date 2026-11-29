@@ -25,7 +25,6 @@ const _linksTableSql = '''
     total_volumes INTEGER NOT NULL DEFAULT 0,
     collection_type INTEGER NOT NULL DEFAULT 1,
     ep_status INTEGER NOT NULL DEFAULT 0,
-    ep_from_title INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (comic_id, source_key)
   );
@@ -46,6 +45,15 @@ String bangumiErrorText(Object error) {
       'Bangumi storage is unavailable. Restart the app and try again.'.tl,
     BangumiErrorKind.other => error.message,
   };
+}
+
+/// Why an automatic progress sync was skipped.
+enum BangumiSyncSkip {
+  /// The source chapter list could not be loaded, so no episode number exists.
+  chaptersUnavailable,
+
+  /// Bangumi already has a higher episode number; the user must decide.
+  remoteAhead,
 }
 
 /// Current reading progress for a history record.
@@ -107,37 +115,6 @@ int? episodeNumberFromTitle(String title) {
 
 /// Whether [number] has more digits than a chapter number normally has.
 bool _looksLikeDate(String number) => number.split('.').first.length > 3;
-
-/// Progress to send when the subject page is saved.
-///
-/// [local] is already capped to the subject length by the caller.
-/// [localFromTitle] is false when the source was unavailable and [local] is a
-/// chapter index, which is not comparable with episode numbers.
-({int ep, bool fromTitle}) manualSyncProgress({
-  required int local,
-  required bool localFromTitle,
-  required BangumiLink? link,
-  required int remoteEp,
-}) {
-  final legacy = link != null && !link.epFromTitle;
-  final stored = max(link?.epStatus ?? 0, remoteEp);
-  // A stored chapter index is only reused when no title-based value exists.
-  final baseline = legacy && localFromTitle ? 0 : stored;
-  // A new link may pick up a chapter index written to Bangumi by an older
-  // version. Keep that baseline rebase-eligible instead of trusting it as an
-  // episode number, so the next title-based sync can correct it.
-  final adoptedFromRemote =
-      link == null && remoteEp > (localFromTitle ? local : 0);
-  return (
-    ep: max(localFromTitle ? local : 0, baseline),
-    // Keep the stored semantics when the link already has them.
-    fromTitle:
-        !adoptedFromRemote &&
-        (localFromTitle ||
-            link?.epFromTitle == true ||
-            (!legacy && baseline > 0)),
-  );
-}
 
 /// Episode number of the latest read chapter in [chapters], or null when the
 /// history or every nearby title yields no number.
@@ -217,9 +194,6 @@ int? _flatChapterIndex(History history, ComicChapters chapters) {
 /// Returns [link] with the remote collection state, or null when the local
 /// copy already matches. The remote collection is the source of truth when
 /// the subject page opens.
-///
-/// [BangumiLink.epFromTitle] is kept, so a value originally taken from a
-/// chapter index can still be rebased by the next title-based sync.
 BangumiLink? reconcileLink(BangumiLink link, BangumiUserCollection remote) {
   if (link.collectionType == remote.type && link.epStatus == remote.epStatus) {
     return null;
@@ -244,7 +218,6 @@ class BangumiLink {
     required this.totalVolumes,
     required this.collectionType,
     required this.epStatus,
-    required this.epFromTitle,
     required this.updatedAt,
   });
 
@@ -258,15 +231,12 @@ class BangumiLink {
   final int totalVolumes;
   final BangumiCollectionType collectionType;
 
-  /// Last progress synced to Bangumi, not the current local progress.
-  final int epStatus;
-
-  /// Whether [epStatus] is comparable with Bangumi episode numbers, either
-  /// parsed from a chapter title or taken from the local chapter list.
+  /// Local episode number last handled for this link.
   ///
-  /// Rows written before chapter titles were parsed hold a source
-  /// chapter-list index, which is not comparable with the new progress.
-  final bool epFromTitle;
+  /// Used to skip work for a chapter that was already synced or skipped. It is
+  /// not the remote progress: when Bangumi is ahead, this stays at the local
+  /// number until the user lowers the remote value.
+  final int epStatus;
 
   final DateTime updatedAt;
 
@@ -284,7 +254,6 @@ class BangumiLink {
     int? totalVolumes,
     BangumiCollectionType? collectionType,
     int? epStatus,
-    bool? epFromTitle,
     DateTime? updatedAt,
   }) {
     return BangumiLink(
@@ -298,7 +267,6 @@ class BangumiLink {
       totalVolumes: totalVolumes ?? this.totalVolumes,
       collectionType: collectionType ?? this.collectionType,
       epStatus: epStatus ?? this.epStatus,
-      epFromTitle: epFromTitle ?? this.epFromTitle,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -317,7 +285,6 @@ class BangumiLink {
         row['collection_type'] as int,
       ),
       epStatus: row['ep_status'] as int,
-      epFromTitle: (row['ep_from_title'] as int) != 0,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(row['updated_at'] as int),
     );
   }
@@ -344,9 +311,16 @@ class BangumiManager with ChangeNotifier {
 
   final _chapterLoads = <String, Future<ComicChapters?>>{};
 
-  /// Last processed history per comic, so a page turn only syncs the comic that
-  /// actually advanced instead of every linked comic.
-  final _historyVersions = <String, String>{};
+  /// Remote collection per subject, fetched once per app run and updated by
+  /// every successful write. Progress must never be lowered, so the check
+  /// needs a remote value; reusing it avoids a request on every chapter.
+  final _remoteCache = <int, BangumiUserCollection?>{};
+
+  final _remoteLoads = <int, Future<BangumiUserCollection?>>{};
+
+  /// Last skip notice per link, so a dead source does not notify on every page
+  /// turn.
+  final _skipNotices = <String, String>{};
 
   static const _chapterCacheDuration = Duration(minutes: 5);
 
@@ -373,6 +347,11 @@ class BangumiManager with ChangeNotifier {
   /// silent.
   void Function(BangumiLink link, int ep, Object error)? onAutoSyncFailed;
 
+  /// Called when an automatic sync is skipped for a reason the user can act
+  /// on: the source failed, or Bangumi is already ahead.
+  void Function(BangumiLink link, BangumiSyncSkip reason, int remoteEp)?
+  onAutoSyncSkipped;
+
   /// Test seam for the HTTP client.
   @visibleForTesting
   BangumiClient Function(String token) clientFactory = BangumiClient.new;
@@ -382,7 +361,8 @@ class BangumiManager with ChangeNotifier {
       return;
     }
     _db = openSqliteDatabase('${App.dataPath}/bangumi.db');
-    _prepareLinksTable();
+    _db.execute(_linksTableSql);
+    _migrateProgress();
     _loadLinks();
     HistoryManager().addListener(_onHistoryChanged);
     isInitialized = true;
@@ -402,21 +382,10 @@ class BangumiManager with ChangeNotifier {
     _syncing.clear();
     _chapterCache.clear();
     _chapterLoads.clear();
-    _historyVersions.clear();
+    _remoteCache.clear();
+    _remoteLoads.clear();
+    _skipNotices.clear();
     _db.dispose();
-  }
-
-  /// Creates the links table and adds the columns introduced after a release.
-  void _prepareLinksTable() {
-    _db.execute(_linksTableSql);
-    final columns = _db.select('PRAGMA table_info(bangumi_links);');
-    if (columns.any((row) => row['name'] == 'ep_from_title')) {
-      return;
-    }
-    _db.execute(
-      'ALTER TABLE bangumi_links '
-      'ADD COLUMN ep_from_title INTEGER NOT NULL DEFAULT 0;',
-    );
   }
 
   void _loadLinks() {
@@ -427,10 +396,26 @@ class BangumiManager with ChangeNotifier {
     }
   }
 
+  /// Clears progress written before chapter titles were parsed.
+  ///
+  /// Those rows hold a chapter-list index rather than an episode number, so
+  /// the next sync must be allowed to replace them. `user_version` makes the
+  /// reset run once per database.
+  void _migrateProgress() {
+    final version =
+        _db.select('PRAGMA user_version;').first['user_version'] as int;
+    if (version >= 1) {
+      return;
+    }
+    _db.execute('UPDATE bangumi_links SET ep_status = 0;');
+    _db.execute('PRAGMA user_version = 1;');
+  }
+
   @visibleForTesting
   void initForTest(Database db) {
     _db = db;
-    _prepareLinksTable();
+    _db.execute(_linksTableSql);
+    _migrateProgress();
     _loadLinks();
     isInitialized = true;
   }
@@ -441,7 +426,9 @@ class BangumiManager with ChangeNotifier {
     _syncing.clear();
     _chapterCache.clear();
     _chapterLoads.clear();
-    _historyVersions.clear();
+    _remoteCache.clear();
+    _remoteLoads.clear();
+    _skipNotices.clear();
     chapterLoader = null;
     chapterFailureCacheDuration = _defaultChapterFailureCacheDuration;
     isInitialized = false;
@@ -450,6 +437,7 @@ class BangumiManager with ChangeNotifier {
     _clientToken = null;
     onAutoSynced = null;
     onAutoSyncFailed = null;
+    onAutoSyncSkipped = null;
   }
 
   @visibleForTesting
@@ -460,6 +448,14 @@ class BangumiManager with ChangeNotifier {
 
   @visibleForTesting
   void expireChapterCacheForTest() => _chapterCache.clear();
+
+  @visibleForTesting
+  void setRemoteCollectionForTest(
+    int subjectId,
+    BangumiUserCollection? remote,
+  ) {
+    _remoteCache[subjectId] = remote;
+  }
 
   String get token =>
       ((appdata.implicitData['bangumiToken'] as String?) ?? '').trim();
@@ -479,6 +475,44 @@ class BangumiManager with ChangeNotifier {
       _clientToken = currentToken;
     }
     return _client!;
+  }
+
+  /// Remote collection for [subjectId], fetched at most once per app run.
+  ///
+  /// Progress must never be lowered, so the sync path needs the remote value.
+  /// Keeping it for the session avoids a request on every chapter.
+  Future<BangumiUserCollection?> remoteCollection(int subjectId) {
+    if (_remoteCache.containsKey(subjectId)) {
+      return Future.value(_remoteCache[subjectId]);
+    }
+    final loading = _remoteLoads[subjectId];
+    if (loading != null) {
+      return loading;
+    }
+    final future = _fetchRemoteCollection(subjectId);
+    _remoteLoads[subjectId] = future;
+    return future;
+  }
+
+  Future<BangumiUserCollection?> _fetchRemoteCollection(int subjectId) async {
+    try {
+      final remote = await client.getCollection(subjectId);
+      _remoteCache[subjectId] = remote;
+      return remote;
+    } finally {
+      _remoteLoads.remove(subjectId);
+    }
+  }
+
+  void _rememberRemote(
+    int subjectId,
+    BangumiCollectionType type,
+    int epStatus,
+  ) {
+    _remoteCache[subjectId] = BangumiUserCollection(
+      type: type,
+      epStatus: epStatus,
+    );
   }
 
   Future<void> setEnabled(bool value) async {
@@ -543,37 +577,23 @@ class BangumiManager with ChangeNotifier {
     return links;
   }
 
-  /// Chapter index from the local history, without loading the source.
-  int localProgress(String comicId, String sourceKey) {
-    final history = HistoryManager().find(comicId, _comicType(sourceKey));
-    return history == null ? 0 : historyProgress(history);
-  }
-
-  /// Progress from the latest read chapter title in the source.
+  /// Episode number of the latest read chapter, or null when the source
+  /// chapter list is unavailable or no nearby title carries a number.
   ///
-  /// [fromTitle] is false when the source was unavailable and [ep] falls back
-  /// to the chapter-list index.
-  Future<({int ep, bool fromTitle})> localEpisodeProgress(
-    String comicId,
-    String sourceKey,
-  ) async {
+  /// Local files are numbered by their chapter index.
+  Future<int?> localEpisodeProgress(String comicId, String sourceKey) async {
     final history = HistoryManager().find(comicId, _comicType(sourceKey));
     if (history == null) {
-      return (ep: 0, fromTitle: false);
+      return null;
     }
     return _progressOf(history, await _loadChapters(history));
   }
 
-  ({int ep, bool fromTitle}) _progressOf(
-    History history,
-    ComicChapters? chapters,
-  ) {
+  int? _progressOf(History history, ComicChapters? chapters) {
     if (history.type == ComicType.local) {
-      // Local files have no source chapter list, so the index is the episode.
-      return (ep: historyProgress(history), fromTitle: true);
+      return historyProgress(history);
     }
-    final number = episodeNumber(history, chapters);
-    return (ep: number ?? historyProgress(history), fromTitle: number != null);
+    return episodeNumber(history, chapters);
   }
 
   Future<ComicChapters?> _loadChapters(History history) async {
@@ -583,10 +603,6 @@ class BangumiManager with ChangeNotifier {
     final key = _key(history.id, history.sourceKey);
     final cached = _chapterCache[key];
     if (cached != null && !cached.isExpired) {
-      // Move the entry to the end so the comic being read stays cached.
-      _chapterCache
-        ..remove(key)
-        ..[key] = cached;
       return cached.chapters;
     }
     final loading = _chapterLoads[key];
@@ -653,7 +669,6 @@ class BangumiManager with ChangeNotifier {
     required BangumiSubject subject,
     required BangumiCollectionType type,
     required int epStatus,
-    bool epFromTitle = false,
   }) async {
     _requireInitialized();
     final volumeOnly = subject.eps == 0 && subject.volumes > 0;
@@ -670,6 +685,9 @@ class BangumiManager with ChangeNotifier {
       type: type,
       epStatus: volumeOnly ? null : targetEp,
     );
+    if (!volumeOnly) {
+      _rememberRemote(subject.id, type, targetEp);
+    }
     final link = BangumiLink(
       comicId: comicId,
       sourceKey: sourceKey,
@@ -681,7 +699,6 @@ class BangumiManager with ChangeNotifier {
       totalVolumes: subject.volumes,
       collectionType: type,
       epStatus: targetEp,
-      epFromTitle: epFromTitle,
       updatedAt: DateTime.now(),
     );
     await _save(link);
@@ -692,7 +709,6 @@ class BangumiManager with ChangeNotifier {
     BangumiLink link, {
     required BangumiCollectionType type,
     required int epStatus,
-    bool? epFromTitle,
   }) async {
     _requireInitialized();
     final volumeOnly = link.totalEps == 0 && link.totalVolumes > 0;
@@ -701,15 +717,19 @@ class BangumiManager with ChangeNotifier {
         : type == BangumiCollectionType.done && link.totalEps > 0
         ? max(epStatus, link.totalEps)
         : epStatus;
+    // An explicit save always sends the value, so the user can lower a remote
+    // progress that the automatic sync refuses to touch.
     await client.updateCollection(
       link.subjectId,
       type: type != link.collectionType ? type : null,
-      epStatus: volumeOnly || targetEp == link.epStatus ? null : targetEp,
+      epStatus: volumeOnly ? null : targetEp,
     );
+    if (!volumeOnly) {
+      _rememberRemote(link.subjectId, type, targetEp);
+    }
     final updated = link.copyWith(
       collectionType: type,
       epStatus: targetEp,
-      epFromTitle: epFromTitle,
       updatedAt: DateTime.now(),
     );
     await _save(updated);
@@ -729,13 +749,6 @@ class BangumiManager with ChangeNotifier {
     if (current == null) {
       // The link was removed meanwhile; do not write it back.
       return link;
-    }
-    if (current.subjectName == subject.name &&
-        current.subjectNameCn == subject.nameCn &&
-        current.seriesStatus == subject.seriesStatus &&
-        current.totalEps == subject.eps &&
-        current.totalVolumes == subject.volumes) {
-      return current;
     }
     final updated = current.copyWith(
       subjectName: subject.name,
@@ -781,29 +794,15 @@ class BangumiManager with ChangeNotifier {
     notifyListeners();
   }
 
-  static String _historyVersionKey(History history) =>
-      '${history.type.value}\u0000${history.id}';
-
-  static String _historyVersion(History history) =>
-      '${history.ep}\u0000${history.page}'
-      '\u0000${history.group}\u0000${history.readEpisode.length}';
-
   void _onHistoryChanged() {
     if (!isInitialized || _links.isEmpty) {
       return;
     }
-    final seen = <String>{};
+    // cachedHistories holds at most a handful of comics changed this session;
+    // the chapter cache keeps the repeated checks cheap.
     for (final history in HistoryManager().cachedHistories.values.toList()) {
-      final versionKey = _historyVersionKey(history);
-      seen.add(versionKey);
-      final version = _historyVersion(history);
-      if (_historyVersions[versionKey] == version) {
-        continue;
-      }
-      _historyVersions[versionKey] = version;
       unawaited(_autoSync(history));
     }
-    _historyVersions.removeWhere((key, _) => !seen.contains(key));
   }
 
   /// Link for [history], matched by comic id and type.
@@ -844,7 +843,7 @@ class BangumiManager with ChangeNotifier {
   }
 
   Future<void> _autoSyncProgress(History history, BangumiLink link) async {
-    final progress = _progressOf(history, await _loadChapters(history));
+    final ep = _progressOf(history, await _loadChapters(history));
     // The link or the switch may have changed while the chapter list loaded.
     if (!isEnabled || appdata.settings['bangumiAutoSync'] != true) {
       return;
@@ -860,23 +859,17 @@ class BangumiManager with ChangeNotifier {
         latest.collectionType == BangumiCollectionType.dropped) {
       return;
     }
-    // A fallback index from a failed source load is not comparable with a
-    // title-based baseline and must not overwrite it.
-    if (!progress.fromTitle && latest.epFromTitle) {
+    if (ep == null) {
+      // No chapter list means no trustworthy number; keep the remote value.
+      _notifySkip(latest, BangumiSyncSkip.chaptersUnavailable, 0);
       return;
     }
-    final capped = latest.totalEps > 0
-        ? min(progress.ep, latest.totalEps)
-        : progress.ep;
-    // A link synced before chapter titles were parsed stores a chapter index,
-    // which is not comparable with the parsed number. The first title-based
-    // progress resets that baseline instead of being blocked by it forever.
-    // Local files kept the same numbering, so their stored value is trusted.
-    final rebase =
-        progress.fromTitle &&
-        !latest.epFromTitle &&
-        history.type != ComicType.local;
-    if (capped <= 0 || (!rebase && capped <= latest.epStatus)) {
+    // This local episode was already synced or skipped.
+    if (ep <= latest.epStatus) {
+      return;
+    }
+    final capped = latest.totalEps > 0 ? min(ep, latest.totalEps) : ep;
+    if (capped <= 0) {
       return;
     }
     final next = nextAutoType(
@@ -884,14 +877,13 @@ class BangumiManager with ChangeNotifier {
       progress: capped,
       totalEps: latest.totalEps,
     );
-    unawaited(_syncInBackground(latest, next, capped, progress.fromTitle));
+    unawaited(_syncInBackground(latest, next, capped));
   }
 
   Future<void> _syncInBackground(
     BangumiLink link,
     BangumiCollectionType type,
     int ep,
-    bool fromTitle,
   ) async {
     final key = _key(link.comicId, link.sourceKey);
     if (_syncing.contains(key)) {
@@ -900,49 +892,48 @@ class BangumiManager with ChangeNotifier {
     _syncing.add(key);
     BangumiLink? saved;
     try {
+      final remote = await remoteCollection(link.subjectId);
+      // Do not undo a manual change or unlink that happened while the remote
+      // value was loading.
+      final latest = linkOf(link.comicId, link.sourceKey);
+      if (latest == null || latest.subjectId != link.subjectId) {
+        return;
+      }
+      if (remote != null && remote.epStatus > ep) {
+        // Never lower progress stored on Bangumi. The user can adjust it on
+        // the subject page.
+        _notifySkip(latest, BangumiSyncSkip.remoteAhead, remote.epStatus);
+        // Remember the local value as handled so a page turn does not retry.
+        await _save(latest.copyWith(epStatus: ep, updatedAt: DateTime.now()));
+        return;
+      }
+      if (remote != null && remote.epStatus == ep) {
+        await _save(latest.copyWith(epStatus: ep, updatedAt: DateTime.now()));
+        _skipNotices.remove(key);
+        return;
+      }
       // Only send the collection type when it changes: Bangumi would create a
       // timeline entry for it on every chapter otherwise.
       await client.updateCollection(
-        link.subjectId,
-        type: type != link.collectionType ? type : null,
+        latest.subjectId,
+        type: type != latest.collectionType ? type : null,
         epStatus: ep,
       );
-      // Do not undo a manual change or unlink that happened while the request
-      // was in flight.
-      final latest = linkOf(link.comicId, link.sourceKey);
-      if (latest == null) {
+      _rememberRemote(latest.subjectId, type, ep);
+      _skipNotices.remove(key);
+      // A manual save may have changed the link while the request was in
+      // flight; keep the user's value.
+      final current = linkOf(link.comicId, link.sourceKey);
+      if (current == null || current.subjectId != link.subjectId) {
         return;
       }
-      if (latest.subjectId != link.subjectId) {
+      if (current.epStatus > ep ||
+          current.collectionType != link.collectionType) {
         return;
       }
-      final typeChanged = latest.collectionType != link.collectionType;
-      final progressChanged =
-          latest.epStatus != link.epStatus ||
-          latest.epFromTitle != link.epFromTitle;
-      if (typeChanged || progressChanged) {
-        // The stale request already wrote the old values. Send the local state
-        // again so the remote does not overwrite the manual change when the
-        // subject page opens.
-        final latestEp = latest.collectionType == BangumiCollectionType.wish
-            ? 0
-            : latest.epStatus;
-        if (typeChanged || latestEp != ep) {
-          await client.updateCollection(
-            latest.subjectId,
-            type: typeChanged ? latest.collectionType : null,
-            epStatus: latestEp != ep ? latestEp : null,
-          );
-        }
-        return;
-      }
-      if (!(fromTitle && !latest.epFromTitle) && latest.epStatus >= ep) {
-        return;
-      }
-      final updated = link.copyWith(
+      final updated = current.copyWith(
         collectionType: type,
         epStatus: ep,
-        epFromTitle: fromTitle,
         updatedAt: DateTime.now(),
       );
       await _save(updated);
@@ -965,6 +956,16 @@ class BangumiManager with ChangeNotifier {
       onAutoSynced?.call(saved, ep);
       _resyncIfProgressAdvanced(link);
     }
+  }
+
+  void _notifySkip(BangumiLink link, BangumiSyncSkip reason, int remoteEp) {
+    final key = _key(link.comicId, link.sourceKey);
+    final signature = '$reason\u0000$remoteEp';
+    if (_skipNotices[key] == signature) {
+      return;
+    }
+    _skipNotices[key] = signature;
+    onAutoSyncSkipped?.call(link, reason, remoteEp);
   }
 
   /// Picks up progress written while the previous request was in flight; those
@@ -991,8 +992,8 @@ class BangumiManager with ChangeNotifier {
       INSERT OR REPLACE INTO bangumi_links (
         comic_id, source_key, subject_id, subject_name, subject_name_cn,
         series_status, total_eps, total_volumes, collection_type, ep_status,
-        ep_from_title, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       ''',
       [
         link.comicId,
@@ -1005,7 +1006,6 @@ class BangumiManager with ChangeNotifier {
         link.totalVolumes,
         link.collectionType.value,
         link.epStatus,
-        link.epFromTitle ? 1 : 0,
         link.updatedAt.millisecondsSinceEpoch,
       ],
     );
