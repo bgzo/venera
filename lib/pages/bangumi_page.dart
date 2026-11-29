@@ -442,30 +442,22 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
     });
     try {
       final totalEps = subject.eps > 0 ? subject.eps : (_link?.totalEps ?? 0);
+      final local = totalEps > 0 ? min(_localEp, totalEps) : _localEp;
+      final base = manualSyncProgress(
+        local: local,
+        localFromTitle: _localEpFromTitle,
+        link: _link,
+        remoteEp: _remote?.epStatus ?? 0,
+      );
       final link = _link;
-      // A stored value from before chapter titles were parsed is a chapter
-      // index and cannot be compared with the parsed episode number.
-      final legacy = link != null && !link.epFromTitle;
-      // A fallback index from a failed source load is not comparable either.
-      final useLocal = legacy || _localEpFromTitle;
-      final local = !useLocal
-          ? 0
-          : totalEps > 0
-          ? min(_localEp, totalEps)
-          : _localEp;
-      final storedEp = legacy
-          ? 0
-          : max(link?.epStatus ?? 0, _remote?.epStatus ?? 0);
-      final baseEp = max(local, storedEp);
-      final baseFromTitle = baseEp > local || _localEpFromTitle;
       if (link == null) {
         await _manager.linkAndSync(
           comicId: widget.comic.id,
           sourceKey: widget.comic.sourceKey,
           subject: subject,
           type: _type,
-          epStatus: baseEp,
-          epFromTitle: baseFromTitle,
+          epStatus: base.ep,
+          epFromTitle: base.fromTitle,
         );
       } else {
         final refreshed = link.copyWith(
@@ -478,8 +470,8 @@ class _BangumiSubjectPageState extends State<BangumiSubjectPage> {
         await _manager.updateLink(
           refreshed,
           type: _type,
-          epStatus: baseEp,
-          epFromTitle: baseFromTitle,
+          epStatus: base.ep,
+          epFromTitle: base.fromTitle,
         );
       }
       if (!mounted) return;

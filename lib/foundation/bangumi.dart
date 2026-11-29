@@ -105,6 +105,27 @@ int episodeProgress(History history, ComicChapters? chapters) {
   return episodeNumber(history, chapters) ?? historyProgress(history);
 }
 
+/// Progress to send when the subject page is saved.
+///
+/// [local] is already capped to the subject length by the caller.
+/// [localFromTitle] is false when the source was unavailable and [local] is a
+/// chapter index, which is not comparable with episode numbers.
+({int ep, bool fromTitle}) manualSyncProgress({
+  required int local,
+  required bool localFromTitle,
+  required BangumiLink? link,
+  required int remoteEp,
+}) {
+  final legacy = link != null && !link.epFromTitle;
+  final stored = max(link?.epStatus ?? 0, remoteEp);
+  // A stored chapter index is only reused when no title-based value exists.
+  final baseline = legacy && localFromTitle ? 0 : stored;
+  return (
+    ep: max(localFromTitle ? local : 0, baseline),
+    fromTitle: localFromTitle || (!legacy && baseline > 0),
+  );
+}
+
 /// Episode number of the latest read chapter in [chapters], or null when the
 /// history or every nearby title yields no number.
 int? episodeNumber(History history, ComicChapters? chapters) {

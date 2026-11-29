@@ -108,6 +108,69 @@ void main() {
     });
   });
 
+  group('manualSyncProgress', () {
+    BangumiLink link({int epStatus = 0, bool epFromTitle = true}) {
+      return BangumiLink(
+        comicId: '1',
+        sourceKey: 'source',
+        subjectId: 2,
+        subjectName: 'Name',
+        subjectNameCn: '',
+        seriesStatus: BangumiSeriesStatus.ongoing,
+        totalEps: 0,
+        totalVolumes: 0,
+        collectionType: BangumiCollectionType.doing,
+        epStatus: epStatus,
+        epFromTitle: epFromTitle,
+        updatedAt: DateTime(2026),
+      );
+    }
+
+    test('uses the parsed title and ignores an index baseline', () {
+      final base = manualSyncProgress(
+        local: 72,
+        localFromTitle: true,
+        link: link(epStatus: 103, epFromTitle: false),
+        remoteEp: 103,
+      );
+      expect(base.ep, 72);
+      expect(base.fromTitle, isTrue);
+    });
+
+    test('reuses an index baseline when the source failed', () {
+      final base = manualSyncProgress(
+        local: 105,
+        localFromTitle: false,
+        link: link(epStatus: 103, epFromTitle: false),
+        remoteEp: 103,
+      );
+      expect(base.ep, 103);
+      expect(base.fromTitle, isFalse);
+    });
+
+    test('keeps a title-based baseline when the source failed', () {
+      final base = manualSyncProgress(
+        local: 105,
+        localFromTitle: false,
+        link: link(epStatus: 72),
+        remoteEp: 72,
+      );
+      expect(base.ep, 72);
+      expect(base.fromTitle, isTrue);
+    });
+
+    test('adopts the remote progress for a new link', () {
+      final base = manualSyncProgress(
+        local: 0,
+        localFromTitle: false,
+        link: null,
+        remoteEp: 40,
+      );
+      expect(base.ep, 40);
+      expect(base.fromTitle, isTrue);
+    });
+  });
+
   group('historyProgress', () {
     History history({int ep = 0, int? group, List<String> read = const []}) {
       return History.fromMap({
